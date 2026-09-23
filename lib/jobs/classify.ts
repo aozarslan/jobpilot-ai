@@ -50,6 +50,9 @@ export function classifyRemoteEligibility(
   return null // unclear
 }
 
+/** Aggregator sources where posted_at is often the original posting date (unreliable) */
+const AGGREGATOR_SOURCES = new Set(['remotive', 'remoteok', 'himalayas', 'wwr'])
+
 /**
  * Pre-filter: must pass ALL criteria before being eligible for AI scoring.
  * Returns true if the job should be scored.
@@ -58,6 +61,8 @@ export function passesPreFilter(job: {
   title: string
   remote_eligible: boolean | null
   posted_at: Date | null
+  first_seen_at?: Date | null  // reliable: when we first ingested this job
+  source?: string              // used to pick the right date for aggregators
 }): boolean {
   const t = job.title.toLowerCase()
 
@@ -79,11 +84,19 @@ export function passesPreFilter(job: {
     /\b(staff\b|principal\b|lead\b|head of|director|vp\b|vice president|manager\b|chief\b|architect\b)\b/i
   if (TOO_SENIOR_RE.test(t)) return false
 
-  // 5. Posted within last 30 days (only if date exists)
-  if (job.posted_at) {
+  // 5. Date freshness check:
+  //    For aggregator sources, posted_at is the original listing date (often stale).
+  //    Use first_seen_at (when we ingested it) as the reliable proxy for aggregators.
+  //    For ATS sources (greenhouse/lever/ashby), posted_at is accurate — use it.
+  const isAggregator = AGGREGATOR_SOURCES.has(job.source ?? '')
+  const dateToCheck = isAggregator
+    ? (job.first_seen_at ?? job.posted_at)   // prefer first_seen_at for aggregators
+    : job.posted_at                           // use posted_at for ATS sources
+
+  if (dateToCheck) {
     const cutoff = new Date()
     cutoff.setDate(cutoff.getDate() - 30)
-    if (job.posted_at < cutoff) return false
+    if (dateToCheck < cutoff) return false
   }
 
   return true

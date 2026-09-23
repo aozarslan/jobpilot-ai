@@ -7,13 +7,17 @@ import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
-import { Loader2, Plus, X, RefreshCw, Save } from 'lucide-react'
+import { Loader2, Plus, X, RefreshCw, Save, CheckCircle2 } from 'lucide-react'
 
 interface Skill { [category: string]: string[] }
 interface Experience { company: string; role: string; start: string; end: string | null; location: string; remote: boolean; bullets: string[] }
 interface Project { name: string; tech: string[]; description: string; url: string | null }
 interface Education { institution: string; degree: string; field: string; start: string; end: string | null; courses: string[] }
 interface Language { language: string; level: string }
+
+interface CvVersion {
+  variant: string; version: number; approved: boolean; filename: string; created_at: string
+}
 
 interface Profile {
   full_name: string; title: string; email: string; phone: string; location: string
@@ -69,11 +73,18 @@ export default function ProfilePage() {
   const [parsing, setParsing] = useState(false)
   const [cvText, setCvText] = useState('')
   const [savedMsg, setSavedMsg] = useState('')
+  const [cvVersions, setCvVersions] = useState<CvVersion[]>([])
+  const [approvingCv, setApprovingCv] = useState<string | null>(null)
 
   const load = useCallback(async () => {
-    const res = await fetch('/api/profile')
-    const data = await res.json()
-    if (data.profile) setProfile({ ...EMPTY_PROFILE, ...data.profile })
+    const [profileRes, cvRes] = await Promise.all([
+      fetch('/api/profile'),
+      fetch('/api/cv/versions'),
+    ])
+    const profileData = await profileRes.json()
+    const cvData = await cvRes.json().catch(() => ({ versions: [] }))
+    if (profileData.profile) setProfile({ ...EMPTY_PROFILE, ...profileData.profile })
+    if (cvData.versions) setCvVersions(cvData.versions)
     setLoading(false)
   }, [])
 
@@ -102,6 +113,28 @@ export default function ProfilePage() {
     const data = await res.json()
     if (data.profile) setProfile(p => ({ ...p, ...data.profile, raw_cv_text: cvText }))
     setParsing(false)
+  }
+
+  async function approveCv(variant: string, version: number) {
+    setApprovingCv(`${variant}-${version}`)
+    await fetch('/api/cv/approve', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ variant, version }),
+    })
+    await load()
+    setApprovingCv(null)
+  }
+
+  async function unapproveCv(variant: string, version: number) {
+    setApprovingCv(`${variant}-${version}`)
+    await fetch('/api/cv/approve', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ variant, version }),
+    })
+    await load()
+    setApprovingCv(null)
   }
 
   if (loading) return (
@@ -306,6 +339,45 @@ export default function ProfilePage() {
           ))}
         </CardContent>
       </Card>
+
+      {/* CV Versions */}
+      {cvVersions.length > 0 && (
+        <Card>
+          <CardHeader><CardTitle>CV Versions</CardTitle></CardHeader>
+          <CardContent className="space-y-3">
+            {cvVersions.map(cv => {
+              const key = `${cv.variant}-${cv.version}`
+              return (
+                <div key={key} className="flex items-center justify-between gap-3 py-1.5 border-b border-zinc-100 last:border-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Badge variant={cv.variant === 'tr' ? 'warning' : 'info'} className="text-xs shrink-0 capitalize">{cv.variant}</Badge>
+                    <span className="text-xs text-zinc-600 truncate">v{cv.version} · {cv.filename}</span>
+                    <span className="text-[10px] text-zinc-400 shrink-0">{new Date(cv.created_at).toLocaleDateString()}</span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {cv.approved
+                      ? (
+                        <>
+                          <span className="text-xs text-emerald-600 flex items-center gap-1"><CheckCircle2 size={12} /> Approved</span>
+                          <Button size="sm" variant="ghost" className="h-6 text-xs text-zinc-400" onClick={() => unapproveCv(cv.variant, cv.version)} disabled={approvingCv === key}>
+                            {approvingCv === key ? <Loader2 size={10} className="animate-spin" /> : 'Unapprove'}
+                          </Button>
+                        </>
+                      )
+                      : (
+                        <Button size="sm" variant="outline" className="h-6 text-xs" onClick={() => approveCv(cv.variant, cv.version)} disabled={approvingCv === key}>
+                          {approvingCv === key ? <Loader2 size={10} className="animate-spin" /> : 'Approve'}
+                        </Button>
+                      )
+                    }
+                  </div>
+                </div>
+              )
+            })}
+            <p className="text-[10px] text-zinc-400 mt-1">Approved CV is used for email sends. Global CV is used for non-Turkish companies.</p>
+          </CardContent>
+        </Card>
+      )}
 
       <div className="flex justify-end pb-8">
         <Button onClick={save} disabled={saving}>

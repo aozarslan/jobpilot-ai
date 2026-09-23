@@ -3,7 +3,8 @@ import { applications, companies, jobs, profile, logs } from '@/lib/db/schema'
 import { eq } from 'drizzle-orm'
 import { getSession } from '@/lib/auth/session'
 import { NextRequest, NextResponse } from 'next/server'
-import { draftApplication, AiDisabledError } from '@/lib/claude/draft'
+import { draftApplication, AiDisabledError, CanaryLeakError } from '@/lib/claude/draft'
+import { detectAndStripCanary } from '@/lib/jobs/canary'
 
 // POST /api/applications/draft
 // Body: { jobId: string }
@@ -49,12 +50,30 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'AI disabled: add ANTHROPIC_API_KEY to enable drafting' }, { status: 503 })
   }
 
+  // Canary detection — flag job before drafting
+  const canaryCheck = detectAndStripCanary(job.description ?? '')
+  if (canaryCheck.hasCanary) {
+    await db.update(jobs).set({ ai_canary: true, canary_snippet: canaryCheck.snippet }).where(eq(jobs.id, jobId))
+  }
+
   // Generate draft
-  const draft = await draftApplication(profileText, {
-    ...job,
-    location:    job.location    ?? '',
-    description: job.description ?? '',
-  })
+  let draft
+  try {
+    draft = await draftApplication(profileText, {
+      ...job,
+      location:    job.location    ?? '',
+      description: job.description ?? '',
+    }, canaryCheck.snippet)
+  } catch (err) {
+    if (err instanceof CanaryLeakError) {
+      return NextResponse.json({
+        error: err.message,
+        ai_canary: true,
+        canary_snippet: canaryCheck.snippet,
+      }, { status: 422 })
+    }
+    throw err
+  }
 
   // Save application
   const inserted = await db.insert(applications).values({
@@ -75,11 +94,17 @@ export async function POST(req: NextRequest) {
     event_type:  'draft',
     source:      'claude',
     status:      'success',
-    message:     `Drafted application for ${job.title} at ${job.company_name}`,
+    message:     `Drafted application for ${job.title} at ${job.company_name}${canaryCheck.hasCanary ? ' [CANARY FLAGGED]' : ''}`,
     tokens_used: draft.tokens_used,
   })
 
-  return NextResponse.json({ ok: true, applicationId: inserted[0].id, draft })
+  return NextResponse.json({
+    ok: true,
+    applicationId: inserted[0].id,
+    draft,
+    ai_canary: canaryCheck.hasCanary,
+    canary_snippet: canaryCheck.snippet,
+  })
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

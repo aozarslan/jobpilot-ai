@@ -13,7 +13,7 @@ export async function POST(req: NextRequest) {
   const session = await getSession()
   if (!session.authenticated) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-  const { applicationId, cover_letter, email_body, apply_email } = await req.json()
+  const { applicationId, cover_letter, email_body, apply_email, apply_via_ats } = await req.json()
   if (!applicationId) return NextResponse.json({ error: 'applicationId required' }, { status: 400 })
 
   // Load application with job
@@ -59,6 +59,25 @@ export async function POST(req: NextRequest) {
 
   if (sentTodayRows.length >= maxPerDay) {
     return NextResponse.json({ error: `Daily email limit (${maxPerDay}) reached` }, { status: 429 })
+  }
+
+  // ATS path: no email send, just mark as applied_via_ats immediately
+  if (apply_via_ats) {
+    const updates: Record<string, unknown> = {
+      status: 'applied_via_ats',
+      sent_at: new Date(),
+      updated_at: new Date(),
+    }
+    if (cover_letter !== undefined) updates.cover_letter = cover_letter
+    if (email_body !== undefined) updates.email_body = email_body
+    await db.update(applications).set(updates).where(eq(applications.id, applicationId))
+    await db.update(jobs).set({ status: 'applied' }).where(eq(jobs.id, app.job_id!))
+    return NextResponse.json({ ok: true, appliedViaAts: true })
+  }
+
+  // Email path: validate apply_email exists
+  if (!apply_email) {
+    return NextResponse.json({ error: 'apply_email required for email applications' }, { status: 400 })
   }
 
   // Update application with any edits + set approved

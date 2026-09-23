@@ -96,6 +96,8 @@ export async function POST(req: NextRequest) {
       title: j.title,
       remote_eligible: j.remote_eligible,
       posted_at: j.posted_at,
+      first_seen_at: j.first_seen_at,
+      source: j.source,
     })).slice(0, runLimit)
   }
 
@@ -127,6 +129,13 @@ export async function POST(req: NextRequest) {
         description: job.description ?? '',
       })
       totalTokens += result.tokens_used
+
+      // Persist canary flag on the job row itself
+      if (result.ai_canary) {
+        await db.update(jobs)
+          .set({ ai_canary: result.ai_canary, canary_snippet: result.canary_snippet })
+          .where(eq(jobs.id, job.id))
+      }
 
       await db.insert(job_scores).values({
         job_id:               job.id,

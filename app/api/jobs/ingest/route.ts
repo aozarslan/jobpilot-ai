@@ -10,6 +10,9 @@ import { fetchRemotiveJobs } from '@/lib/ats/remotive'
 import { fetchRemoteOKJobs } from '@/lib/ats/remoteok'
 import { fetchHimalayasJobs } from '@/lib/ats/himalayas'
 import { fetchWWRJobs } from '@/lib/ats/wwr'
+import { fetchSmartRecruitersJobs } from '@/lib/ats/smartrecruiters'
+import { fetchWorkableJobs } from '@/lib/ats/workable'
+import { fetchRecruiteeJobs } from '@/lib/ats/recruitee'
 import { classifyRemoteEligibility } from '@/lib/jobs/classify'
 
 // Can be triggered by cron (with CRON_SECRET) or by an authenticated user
@@ -59,9 +62,12 @@ export async function POST(req: NextRequest) {
     .where(and(eq(companies.is_active, true), ne(companies.ats_type, 'manual'), isNotNull(companies.ats_board_token)))
 
   const atsFetchers: Record<string, (name: string, token: string) => Promise<unknown[]>> = {
-    greenhouse: fetchGreenhouseJobs,
-    lever:      fetchLeverJobs,
-    ashby:      fetchAshbyJobs,
+    greenhouse:       fetchGreenhouseJobs,
+    lever:            fetchLeverJobs,
+    ashby:            fetchAshbyJobs,
+    smartrecruiters:  fetchSmartRecruitersJobs,
+    workable:         fetchWorkableJobs,
+    recruitee:        fetchRecruiteeJobs,
   }
 
   const CONCURRENCY = 10
@@ -126,6 +132,7 @@ async function upsertJobs(
       return {
         ...j,
         posted_at:      j.posted_at ? new Date(j.posted_at) : null,
+        first_seen_at:  new Date(),  // always set to current time on ingest
         company_id:     resolvedCompanyId,
         remote_eligible: classifiedRemote,
         status:         'new',

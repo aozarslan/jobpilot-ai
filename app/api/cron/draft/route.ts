@@ -2,7 +2,8 @@ import { db } from '@/lib/db'
 import { applications, companies, jobs, profile, logs } from '@/lib/db/schema'
 import { eq } from 'drizzle-orm'
 import { NextRequest, NextResponse } from 'next/server'
-import { draftApplication } from '@/lib/claude/draft'
+import { draftApplication, CanaryLeakError } from '@/lib/claude/draft'
+import { detectAndStripCanary } from '@/lib/jobs/canary'
 
 // POST /api/cron/draft — generate drafts for given job IDs (cron-secret required)
 // Body: { jobIds: string[] }
@@ -44,12 +45,18 @@ export async function POST(req: NextRequest) {
     const trMatches = (job.description?.match(trPattern) ?? []).length
     const cvVariant = companyIsTurkish || trMatches > 15 ? 'tr' : 'global'
 
+    // Pre-detect canary so we can pass the snippet to draftApplication
+    const canaryCheck = detectAndStripCanary(job.description ?? '')
+    if (canaryCheck.hasCanary) {
+      await db.update(jobs).set({ ai_canary: true, canary_snippet: canaryCheck.snippet }).where(eq(jobs.id, jobId))
+    }
+
     try {
       const draft = await draftApplication(profileText, {
         ...job,
         location: job.location ?? '',
         description: job.description ?? '',
-      })
+      }, canaryCheck.snippet)
       totalTokens += draft.tokens_used
 
       const inserted = await db.insert(applications).values({
@@ -60,12 +67,12 @@ export async function POST(req: NextRequest) {
         cv_variant: cvVariant,
         apply_email: careerEmail,
         apply_email_source: careerEmail ? 'careers_page' : null,
-        status: 'draft',
+        status: canaryCheck.hasCanary ? 'draft' : 'draft',  // always draft; canary shown in UI
       }).returning({ id: applications.id })
 
       await db.insert(logs).values({
         event_type: 'draft', source: 'claude', status: 'success',
-        message: `Drafted for ${job.title} at ${job.company_name}`,
+        message: `Drafted for ${job.title} at ${job.company_name}${canaryCheck.hasCanary ? ' [CANARY FLAGGED]' : ''}`,
         tokens_used: draft.tokens_used,
       })
 
@@ -80,9 +87,15 @@ export async function POST(req: NextRequest) {
         email_body: draft.email_body,
         cv_highlights: draft.cv_highlights,
         tokens: draft.tokens_used,
+        ai_canary: canaryCheck.hasCanary,
+        canary_snippet: canaryCheck.snippet,
       })
     } catch (err) {
-      results.push({ jobId, error: (err as Error).message })
+      if (err instanceof CanaryLeakError) {
+        results.push({ jobId, error: err.message, ai_canary: true })
+      } else {
+        results.push({ jobId, error: (err as Error).message })
+      }
     }
   }
 

@@ -10,14 +10,14 @@ import { Input } from '@/components/ui/input'
 import { formatSalary } from '@/lib/utils'
 import {
   ChevronDown, ChevronUp, ExternalLink, Send, X, Ban,
-  Loader2, RefreshCw, Wand2, CheckCircle2, Clock
+  Loader2, RefreshCw, Wand2, CheckCircle2, Clock, Copy, AlertTriangle
 } from 'lucide-react'
 
 interface Job {
   id: string; company_name: string; title: string; location: string
   remote_eligible: boolean | null; apply_url: string | null; source: string
   salary_min: number | null; salary_max: number | null; salary_currency: string
-  description: string
+  description: string; ai_canary: boolean | null; canary_snippet: string | null
   job_scores: { fit_score: number; eligible_from_turkey: string; seniority_match: string; matching_skills: string[]; missing_skills: string[]; red_flags: string[]; reason: string }[]
   applications: { id: string; status: string; cover_letter: string; email_body: string; apply_email: string | null }[]
 }
@@ -65,15 +65,29 @@ function JobCard({ job }: { job: Job }) {
 
   async function approve() {
     setApproving(true)
+    const isATS = !applyEmail && !!job.apply_url
     const res = await fetch('/api/applications/approve', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ applicationId: app?.id, cover_letter: coverLetter, email_body: emailBody, apply_email: applyEmail }),
+      body: JSON.stringify({
+        applicationId: app?.id,
+        cover_letter: coverLetter,
+        email_body: emailBody,
+        apply_email: applyEmail || null,
+        apply_via_ats: isATS,
+      }),
     })
     const data = await res.json()
-    if (data.ok) setMsg(`Scheduled for ${new Date(data.scheduledAt).toLocaleTimeString()}`)
+    if (data.ok) setMsg(isATS ? 'Marked as applied (ATS)' : `Scheduled for ${new Date(data.scheduledAt).toLocaleTimeString()}`)
     else setMsg(data.error ?? 'Error')
     setApproving(false)
     router.refresh()
+  }
+
+  function copyText(text: string, label: string) {
+    navigator.clipboard.writeText(text).then(() => {
+      setMsg(`${label} copied!`)
+      setTimeout(() => setMsg(''), 2000)
+    })
   }
 
   async function skip() {
@@ -89,9 +103,16 @@ function JobCard({ job }: { job: Job }) {
   }
 
   const hasATS = !!job.apply_url && !app?.apply_email
+  const isCanary = !!job.ai_canary
 
   return (
-    <Card className="transition-all">
+    <Card className={`transition-all ${isCanary ? 'border-red-300' : ''}`}>
+      {isCanary && (
+        <div className="bg-red-50 border-b border-red-200 px-4 py-2 flex items-center gap-2 text-xs text-red-700 rounded-t-lg">
+          <AlertTriangle size={12} className="shrink-0" />
+          <span><strong>AI canary detected</strong> — review manually before approving. Matched: <code className="font-mono">{job.canary_snippet?.slice(0, 80)}</code></span>
+        </div>
+      )}
       <CardHeader className="pb-2">
         <div className="flex items-start justify-between gap-3">
           <div className="flex-1 min-w-0">
@@ -100,6 +121,7 @@ function JobCard({ job }: { job: Job }) {
               {score && <EligibleBadge eligible={score.eligible_from_turkey} />}
               {score && <Badge variant="outline" className="text-xs">{score.seniority_match}</Badge>}
               {job.remote_eligible && <Badge variant="info" className="text-xs">Remote</Badge>}
+              {isCanary && <Badge variant="danger" className="text-xs">⚠ canary</Badge>}
             </div>
             <h3 className="font-semibold text-sm mt-1.5">{job.title}</h3>
             <p className="text-xs text-zinc-500">{job.company_name} · {job.location}</p>
@@ -164,6 +186,16 @@ function JobCard({ job }: { job: Job }) {
                     <a href={job.apply_url} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 flex items-center gap-1 whitespace-nowrap hover:underline">
                       Open ATS <ExternalLink size={10} />
                     </a>
+                  )}
+                  {hasATS && coverLetter && (
+                    <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => copyText(coverLetter, 'Cover letter')}>
+                      <Copy size={10} /> Copy cover letter
+                    </Button>
+                  )}
+                  {hasATS && emailBody && (
+                    <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => copyText(emailBody, 'Email body')}>
+                      <Copy size={10} /> Copy email
+                    </Button>
                   )}
                 </div>
               </div>

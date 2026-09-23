@@ -60,6 +60,13 @@ Jobs pass if ALL:
 
 Eligibility: Istanbul/Turkey onsite or hybrid → eligible; standalone "Remote" → eligible; single-country remote outside Turkey, US-only, North America/Americas/LATAM/APAC-only → NOT eligible.
 
+## Waiting & Deploys
+- **No fixed `sleep` >10 s** — use polling loops (max 5 min, 10-s interval) or background tasks
+- **Test locally first** when DB access isn't needed; for DB-dependent checks, call the Railway app via public URL + `CRON_SECRET`
+- **One deploy per task** — batch all changes for a step, then single `railway up --service web`
+- **Poll after deploy**: loop `railway status` until the service shows ACTIVE before calling any endpoint
+- **Re-score/re-draft after schema changes**: migration runs on deploy; wait for ACTIVE before hitting score/draft endpoints
+
 ## Hard Rules
 - **Never read, cat or print `.env.local`** or Railway variable values
 - **SENDING_ENABLED stays false** until Ali says otherwise

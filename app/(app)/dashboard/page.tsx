@@ -6,7 +6,7 @@ import { DashboardClient } from './client'
 export const revalidate = 0
 
 export default async function DashboardPage() {
-  // Load queued jobs
+  // Load queued jobs (include canary fields)
   const jobRows = await db
     .select()
     .from(jobs)
