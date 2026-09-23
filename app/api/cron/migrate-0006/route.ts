@@ -34,7 +34,7 @@ export async function POST(req: NextRequest) {
   // Reset ai_canary to NULL so scan-canary can scan all rows
   // (migration set DEFAULT false which marks everything as "clean" before scanning)
   try {
-    const reset = await db.execute(sql`UPDATE "jobs" SET "ai_canary" = NULL WHERE "ai_canary" = false`)
+    await db.execute(sql`UPDATE "jobs" SET "ai_canary" = NULL WHERE "ai_canary" = false`)
     results.push(`reset ai_canary to NULL: ok`)
   } catch (e) { results.push(`reset ai_canary: ${(e as Error).message}`) }
 
