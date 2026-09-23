@@ -86,6 +86,8 @@ export async function POST(req: NextRequest) {
 function buildProfileText(profile: any): string {
   const lines = [
     `Name: ${profile.full_name}`,
+    `Email: ${profile.email}`,
+    `Phone: ${profile.phone}`,
     `Title: ${profile.title}`,
     `Location: ${profile.location}`,
     `Summary: ${profile.summary}`,

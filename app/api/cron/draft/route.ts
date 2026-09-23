@@ -93,7 +93,8 @@ export async function POST(req: NextRequest) {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function buildProfileText(p: any): string {
   const lines = [
-    `Name: ${p.full_name}`, `Title: ${p.title}`, `Location: ${p.location}`,
+    `Name: ${p.full_name}`, `Email: ${p.email}`, `Phone: ${p.phone}`,
+    `Title: ${p.title}`, `Location: ${p.location}`,
     `Summary: ${p.summary}`, '', 'SKILLS:',
     `Languages: ${p.skills?.languages?.join(', ')}`,
     `Backend: ${p.skills?.backend?.join(', ')}`,

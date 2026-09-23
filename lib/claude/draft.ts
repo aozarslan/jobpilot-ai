@@ -26,9 +26,15 @@ export async function draftApplication(
   const Anthropic = (await import('@anthropic-ai/sdk')).default
   const client = new Anthropic()
 
+  // Strip likely tracking tokens from description (e.g. base64 strings embedded by job boards)
+  const cleanDescription = job.description
+    .replace(/\b[A-Za-z0-9+/]{20,}={0,2}\b/g, '')  // base64-ish tokens ≥20 chars
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+
   // Detect language: Turkish if description is mostly Turkish
   const trPattern = /\b(ve|bir|ile|için|olan|bu|da|de|bu|olarak|ancak|veya|ise|gibi)\b/gi
-  const trMatches = (job.description.match(trPattern) ?? []).length
+  const trMatches = (cleanDescription.match(trPattern) ?? []).length
   const language: 'en' | 'tr' = trMatches > 15 ? 'tr' : 'en'
 
   const bannedPhrases = `Do NOT use any of these clichéd phrases:
@@ -52,7 +58,7 @@ Company: ${job.company_name}
 Title: ${job.title}
 Location: ${job.location}
 Description:
-${job.description.slice(0, 5000)}
+${cleanDescription.slice(0, 5000)}
 
 ${bannedPhrases}
 
