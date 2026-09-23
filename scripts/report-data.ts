@@ -83,6 +83,14 @@ async function main() {
   console.log(`\n  Turkish jobs: ${trJobs.length} total, ${trPass.length} pass pre-filter`)
   for (const j of trPass.slice(0, 10)) console.log(`    ${j.company.slice(0,22).padEnd(22)}  ${j.title.slice(0,44)}`)
 
+  // ── SR source jobs ───────────────────────────────────────────────────────────
+  const srRows = await db
+    .select({ co: jobs.company_name, n: sql<number>`count(*)::int` })
+    .from(jobs).where(eq(jobs.source, 'smartrecruiters'))
+    .groupBy(jobs.company_name).orderBy(desc(sql<number>`count(*)`))
+  console.log('\n══ SR JOBS BY COMPANY ══')
+  for (const r of srRows) console.log(`  ${r.co.padEnd(30)} ${r.n}`)
+
   // ── (b) Rescore logs ─────────────────────────────────────────────────────────
   const { logs } = schema
   const rescoreLogs = await db
