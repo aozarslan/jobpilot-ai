@@ -64,6 +64,7 @@ export async function POST(req: NextRequest) {
 
   return NextResponse.json({
     ok: true,
+    v: 2,
     scanned,
     flagged,
     examples,
