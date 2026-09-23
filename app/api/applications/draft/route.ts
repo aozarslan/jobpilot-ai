@@ -5,6 +5,7 @@ import { getSession } from '@/lib/auth/session'
 import { NextRequest, NextResponse } from 'next/server'
 import { draftApplication, AiDisabledError, CanaryLeakError } from '@/lib/claude/draft'
 import { detectAndStripCanary } from '@/lib/jobs/canary'
+import { buildProfileText } from '@/lib/claude/profile'
 
 // POST /api/applications/draft
 // Body: { jobId: string }
@@ -107,33 +108,3 @@ export async function POST(req: NextRequest) {
   })
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function buildProfileText(profile: any): string {
-  const lines = [
-    `Name: ${profile.full_name}`,
-    `Email: ${profile.email}`,
-    `Phone: ${profile.phone}`,
-    `Title: ${profile.title}`,
-    `Location: ${profile.location}`,
-    `Summary: ${profile.summary}`,
-    '',
-    'SKILLS:',
-    `Languages: ${profile.skills?.languages?.join(', ')}`,
-    `Backend: ${profile.skills?.backend?.join(', ')}`,
-    `Frontend: ${profile.skills?.frontend?.join(', ')}`,
-    `AI/ML: ${profile.skills?.ai_ml?.join(', ')}`,
-    `Databases: ${profile.skills?.databases?.join(', ')}`,
-    `DevOps: ${profile.skills?.devops?.join(', ')}`,
-    '',
-    'EXPERIENCE:',
-  ]
-  for (const exp of profile.experience ?? []) {
-    lines.push(`${exp.role} at ${exp.company} (${exp.start}–${exp.end ?? 'Present'})`)
-    for (const b of exp.bullets ?? []) lines.push(`  • ${b}`)
-  }
-  lines.push('', 'PROJECTS:')
-  for (const proj of profile.projects ?? []) {
-    lines.push(`${proj.name}: ${proj.description} [${proj.tech?.join(', ')}]`)
-  }
-  return lines.join('\n')
-}

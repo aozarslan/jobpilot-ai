@@ -1,20 +1,14 @@
 import { detectAndStripCanary, validateDraftAgainstCanary } from '@/lib/jobs/canary'
+import { AiDisabledError, CanaryLeakError } from '@/lib/claude/errors'
+
+export { AiDisabledError, CanaryLeakError }
 
 export interface DraftResult {
   cover_letter: string    // ≤250 words
   email_body: string      // ≤120 words
   cv_highlights: string[] // bullet points to emphasize
-  apply_email: string | null
   language: 'en' | 'tr'
   tokens_used: number
-}
-
-export class AiDisabledError extends Error {
-  constructor() { super('AI disabled: ANTHROPIC_API_KEY not set') }
-}
-
-export class CanaryLeakError extends Error {
-  constructor(violation: string) { super(`Draft failed canary check after 2 attempts: ${violation}`) }
 }
 
 export async function draftApplication(
@@ -26,20 +20,19 @@ export async function draftApplication(
     description: string
     apply_url: string | null
   },
-  canarySnippetOverride?: string | null  // pass pre-detected snippet to avoid re-running detector
+  canarySnippetOverride?: string | null
 ): Promise<DraftResult> {
   if (!process.env.ANTHROPIC_API_KEY) throw new AiDisabledError()
 
   const Anthropic = (await import('@anthropic-ai/sdk')).default
   const client = new Anthropic()
 
-  // Canary detection & strip
   const canary = detectAndStripCanary(job.description)
   const effectiveSnippet = canarySnippetOverride !== undefined ? canarySnippetOverride : canary.snippet
   const cleanDescription = canary.cleanText
+  const knownText = `${profileText}\n${cleanDescription}`
 
-  // Detect language: Turkish if description is mostly Turkish
-  const trPattern = /\b(ve|bir|ile|için|olan|bu|da|de|bu|olarak|ancak|veya|ise|gibi)\b/gi
+  const trPattern = /\b(ve|bir|ile|için|olan|bu|da|de|olarak|ancak|veya|ise|gibi)\b/gi
   const trMatches = (cleanDescription.match(trPattern) ?? []).length
   const language: 'en' | 'tr' = trMatches > 15 ? 'tr' : 'en'
 
@@ -87,14 +80,12 @@ Return ONLY valid JSON:
 {
   "cover_letter": "...",
   "email_body": "...",
-  "cv_highlights": ["bullet 1", "bullet 2", ...],
-  "apply_email": null
+  "cv_highlights": ["bullet 1", "bullet 2", ...]
 }`
 
   let totalTokens = 0
   let lastViolation: string | null = null
 
-  // Up to 2 attempts
   for (let attempt = 0; attempt < 2; attempt++) {
     const message = await client.messages.create({
       model: 'claude-sonnet-4-6',
@@ -105,23 +96,29 @@ Return ONLY valid JSON:
 
     const rawText = message.content[0].type === 'text' ? message.content[0].text : '{}'
     const raw = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```\s*$/i, '').trim()
-    const parsed = JSON.parse(raw)
 
-    // Post-generation canary check — flag tokens absent from known safe context
+    let parsed: Record<string, unknown>
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      lastViolation = `malformed JSON from model: ${raw.slice(0, 120)}`
+      continue  // retry
+    }
+
     const draftFull = `${parsed.cover_letter ?? ''} ${parsed.email_body ?? ''}`
-    const knownText = `${profileText}\n${cleanDescription}`
     const violation = validateDraftAgainstCanary(draftFull, effectiveSnippet, knownText)
 
     if (!violation) {
       return {
-        ...parsed,
+        cover_letter:  String(parsed.cover_letter ?? ''),
+        email_body:    String(parsed.email_body ?? ''),
+        cv_highlights: Array.isArray(parsed.cv_highlights) ? (parsed.cv_highlights as string[]) : [],
         language,
-        tokens_used: totalTokens,
+        tokens_used:   totalTokens,
       }
     }
 
     lastViolation = violation
-    // Loop for retry
   }
 
   throw new CanaryLeakError(lastViolation ?? 'unknown violation')

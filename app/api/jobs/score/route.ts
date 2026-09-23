@@ -5,6 +5,7 @@ import { getSession } from '@/lib/auth/session'
 import { NextRequest, NextResponse } from 'next/server'
 import { scoreJob, AiDisabledError } from '@/lib/claude/score'
 import { passesPreFilter } from '@/lib/jobs/classify'
+import { buildProfileText } from '@/lib/claude/profile'
 
 // claude-haiku-4-5-20251001 pricing: $1.00/1M input, $5.00/1M output
 const INPUT_COST_PER_TOKEN  = 1.00 / 1_000_000
@@ -213,39 +214,3 @@ export async function POST(req: NextRequest) {
   })
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function buildProfileText(profile: any): string {
-  const lines: string[] = [
-    `Name: ${profile.full_name}`,
-    `Title: ${profile.title}`,
-    `Location: ${profile.location}`,
-    `Summary: ${profile.summary}`,
-    '',
-    'SKILLS:',
-    `Languages: ${profile.skills?.languages?.join(', ')}`,
-    `Backend: ${profile.skills?.backend?.join(', ')}`,
-    `Frontend: ${profile.skills?.frontend?.join(', ')}`,
-    `AI/ML: ${profile.skills?.ai_ml?.join(', ')}`,
-    `Databases: ${profile.skills?.databases?.join(', ')}`,
-    `DevOps: ${profile.skills?.devops?.join(', ')}`,
-    '',
-    'EXPERIENCE:',
-  ]
-
-  for (const exp of profile.experience ?? []) {
-    lines.push(`${exp.role} at ${exp.company} (${exp.start}–${exp.end ?? 'Present'}) ${exp.remote ? '[Remote]' : ''}`)
-    for (const b of exp.bullets ?? []) lines.push(`  • ${b}`)
-  }
-
-  lines.push('', 'EDUCATION:')
-  for (const edu of profile.education ?? []) {
-    lines.push(`${edu.degree} in ${edu.field}, ${edu.institution} (${edu.start}–${edu.end ?? 'Present'})`)
-  }
-
-  lines.push('', 'PROJECTS:')
-  for (const proj of profile.projects ?? []) {
-    lines.push(`${proj.name}: ${proj.description} [${proj.tech?.join(', ')}]`)
-  }
-
-  return lines.join('\n')
-}

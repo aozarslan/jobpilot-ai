@@ -1,20 +1,19 @@
 import { detectAndStripCanary } from '@/lib/jobs/canary'
+import { AiDisabledError } from '@/lib/claude/errors'
+
+export { AiDisabledError }
 
 export interface ScoreResult {
-  fit_score: number               // 0–100
+  fit_score: number
   eligible_from_turkey: 'yes' | 'no' | 'unclear'
   seniority_match: 'junior' | 'mid' | 'senior' | 'mismatch' | 'unclear'
   matching_skills: string[]
   missing_skills: string[]
   red_flags: string[]
-  reason: string                  // single sentence
+  reason: string
   tokens_used: number
   ai_canary: boolean
   canary_snippet: string | null
-}
-
-export class AiDisabledError extends Error {
-  constructor() { super('AI disabled: ANTHROPIC_API_KEY not set') }
 }
 
 export async function scoreJob(
@@ -26,7 +25,6 @@ export async function scoreJob(
   const Anthropic = (await import('@anthropic-ai/sdk')).default
   const client = new Anthropic()
 
-  // Canary detection — strip traps before sending to model
   const canary = detectAndStripCanary(job.description)
   const safeDescription = canary.cleanText.slice(0, 4000)
 
@@ -91,14 +89,19 @@ Return ONLY the JSON, no markdown, no explanation`
   })
 
   const rawText = message.content[0].type === 'text' ? message.content[0].text : '{}'
-  // Strip markdown code fences if present
   const raw = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```\s*$/i, '').trim()
-  const parsed = JSON.parse(raw)
+
+  let parsed: Record<string, unknown>
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw new Error(`scoreJob: malformed JSON from model (${raw.slice(0, 120)})`)
+  }
 
   return {
     ...parsed,
     tokens_used: message.usage.input_tokens + message.usage.output_tokens,
     ai_canary: canary.hasCanary,
     canary_snippet: canary.snippet,
-  }
+  } as ScoreResult
 }

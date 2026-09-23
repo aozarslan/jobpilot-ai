@@ -3,6 +3,7 @@ import { profile, preferences, jobs, job_scores, logs } from '@/lib/db/schema'
 import { eq, inArray, desc, sql } from 'drizzle-orm'
 import { NextRequest, NextResponse } from 'next/server'
 import { scoreJob } from '@/lib/claude/score'
+import { buildProfileText } from '@/lib/claude/profile'
 
 const INPUT_COST_PER_TOKEN  = 1.00 / 1_000_000
 const OUTPUT_COST_PER_TOKEN = 5.00 / 1_000_000
@@ -123,25 +124,3 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({ ok: true, rescored: results.length, totalTokens, estimatedCostUsd: estimatedCost, results })
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function buildProfileText(p: any): string {
-  const lines = [
-    `Name: ${p.full_name}`, `Title: ${p.title}`, `Location: ${p.location}`,
-    `Summary: ${p.summary}`, '', 'SKILLS:',
-    `Languages: ${p.skills?.languages?.join(', ')}`,
-    `Backend: ${p.skills?.backend?.join(', ')}`,
-    `Frontend: ${p.skills?.frontend?.join(', ')}`,
-    `AI/ML: ${p.skills?.ai_ml?.join(', ')}`,
-    `Databases: ${p.skills?.databases?.join(', ')}`,
-    `DevOps: ${p.skills?.devops?.join(', ')}`, '', 'EXPERIENCE:',
-  ]
-  for (const exp of p.experience ?? []) {
-    lines.push(`${exp.role} at ${exp.company} (${exp.start}–${exp.end ?? 'Present'})`)
-    for (const b of exp.bullets ?? []) lines.push(`  • ${b}`)
-  }
-  lines.push('', 'PROJECTS:')
-  for (const proj of p.projects ?? []) {
-    lines.push(`${proj.name}: ${proj.description} [${proj.tech?.join(', ')}]`)
-  }
-  return lines.join('\n')
-}

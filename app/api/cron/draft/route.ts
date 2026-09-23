@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm'
 import { NextRequest, NextResponse } from 'next/server'
 import { draftApplication, CanaryLeakError } from '@/lib/claude/draft'
 import { detectAndStripCanary } from '@/lib/jobs/canary'
+import { buildProfileText } from '@/lib/claude/profile'
 
 // POST /api/cron/draft — generate drafts for given job IDs (cron-secret required)
 // Body: { jobIds: string[] }
@@ -103,26 +104,3 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({ ok: true, totalTokens, approxCostUsd: approxCost, results })
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function buildProfileText(p: any): string {
-  const lines = [
-    `Name: ${p.full_name}`, `Email: ${p.email}`, `Phone: ${p.phone}`,
-    `Title: ${p.title}`, `Location: ${p.location}`,
-    `Summary: ${p.summary}`, '', 'SKILLS:',
-    `Languages: ${p.skills?.languages?.join(', ')}`,
-    `Backend: ${p.skills?.backend?.join(', ')}`,
-    `Frontend: ${p.skills?.frontend?.join(', ')}`,
-    `AI/ML: ${p.skills?.ai_ml?.join(', ')}`,
-    `Databases: ${p.skills?.databases?.join(', ')}`,
-    `DevOps: ${p.skills?.devops?.join(', ')}`, '', 'EXPERIENCE:',
-  ]
-  for (const exp of p.experience ?? []) {
-    lines.push(`${exp.role} at ${exp.company} (${exp.start}–${exp.end ?? 'Present'})`)
-    for (const b of exp.bullets ?? []) lines.push(`  • ${b}`)
-  }
-  lines.push('', 'PROJECTS:')
-  for (const proj of p.projects ?? []) {
-    lines.push(`${proj.name}: ${proj.description} [${proj.tech?.join(', ')}]`)
-  }
-  return lines.join('\n')
-}
