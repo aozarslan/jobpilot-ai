@@ -14,12 +14,16 @@ export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => ({}))
   const limit: number = typeof body.limit === 'number' ? body.limit : 5000
 
-  // Fetch all jobs that haven't been scanned yet (ai_canary IS NULL means unscanned)
-  const rows = await db
-    .select({ id: jobs.id, description: jobs.description, company_name: jobs.company_name, title: jobs.title })
-    .from(jobs)
-    .where(sql`${jobs.ai_canary} IS NULL AND ${jobs.description} IS NOT NULL`)
-    .limit(limit)
+  let rows: { id: string; description: string | null; company_name: string; title: string }[]
+  try {
+    rows = await db
+      .select({ id: jobs.id, description: jobs.description, company_name: jobs.company_name, title: jobs.title })
+      .from(jobs)
+      .where(sql`${jobs.ai_canary} IS NULL AND ${jobs.description} IS NOT NULL`)
+      .limit(limit)
+  } catch (err) {
+    return NextResponse.json({ error: 'DB query failed', detail: (err as Error).message }, { status: 500 })
+  }
 
   let flagged = 0
   let scanned = 0
