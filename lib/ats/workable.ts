@@ -1,4 +1,5 @@
 import { classifyRemoteEligibility } from '@/lib/jobs/classify'
+import { stripHtml } from '@/lib/utils'
 
 interface WorkableJob {
   id?: string
@@ -37,23 +38,33 @@ export async function fetchWorkableJobs(companyName: string, workableSlug: strin
   const data = await res.json()
   const jobs: WorkableJob[] = data.jobs ?? []
 
-  return jobs.map(j => {
+  const results: NormalizedJob[] = []
+
+  for (const j of jobs) {
+    const externalId = j.shortcode ?? j.id ?? null
+    if (!externalId) {
+      console.warn(`Workable ${workableSlug}: skipping "${j.title}" — no stable ID`)
+      continue
+    }
+
     const loc = j.location
     const isRemote = loc?.telecommuting === true || loc?.workplace === 'remote' || loc?.workplace === 'telecommute'
     const locationStr = isRemote ? 'Remote'
       : [loc?.city, loc?.region, loc?.country].filter(Boolean).join(', ')
 
-    return {
+    results.push({
       company_name:    companyName,
       title:           j.title,
       location:        locationStr,
       remote_eligible: isRemote ? true : classifyRemoteEligibility(locationStr || null, 'workable'),
       employment_type: j.employment_type ?? 'full-time',
-      description:     j.description ?? '',
-      apply_url:       j.url ?? `https://apply.workable.com/${workableSlug}/j/${j.shortcode}`,
-      external_id:     j.shortcode ?? j.id ?? j.title,
+      description:     stripHtml(j.description ?? ''),
+      apply_url:       j.url ?? `https://apply.workable.com/${workableSlug}/j/${externalId}`,
+      external_id:     externalId,
       source:          'workable',
       posted_at:       j.created_at ?? null,
-    }
-  })
+    })
+  }
+
+  return results
 }

@@ -1,4 +1,5 @@
 import { classifyRemoteEligibility } from '@/lib/jobs/classify'
+import { stripHtml } from '@/lib/utils'
 
 interface RecruiteOffer {
   id: number
@@ -50,7 +51,7 @@ export async function fetchRecruiteeJobs(companyName: string, recruiteeSlug: str
       location:        locationStr,
       remote_eligible: isRemote ? true : classifyRemoteEligibility(locationStr || null, 'recruitee'),
       employment_type: j.employment_type_name ?? 'full-time',
-      description:     j.description ?? '',
+      description:     stripHtml(j.description ?? ''),
       apply_url:       j.careers_apply_url ?? j.apply_url ?? `https://${recruiteeSlug}.recruitee.com/o/${j.id}`,
       external_id:     String(j.id),
       source:          'recruitee',

@@ -1,4 +1,5 @@
 import { classifyRemoteEligibility } from '@/lib/jobs/classify'
+import { stripHtml } from '@/lib/utils'
 
 interface SRPosting {
   id: string
@@ -27,6 +28,8 @@ interface NormalizedJob {
   posted_at: string | null
 }
 
+const DETAIL_CONCURRENCY = 5
+
 export async function fetchSmartRecruitersJobs(companyName: string, companyId: string): Promise<NormalizedJob[]> {
   const listUrl = `https://api.smartrecruiters.com/v1/companies/${companyId}/postings?limit=100`
   const res = await fetch(listUrl, { next: { revalidate: 0 }, signal: AbortSignal.timeout(15000) })
@@ -37,48 +40,50 @@ export async function fetchSmartRecruitersJobs(companyName: string, companyId: s
   }
 
   const data = await res.json()
-  const postings: SRPosting[] = data.content ?? []
+  const postings: SRPosting[] = (data.content ?? []).slice(0, 50)
 
-  const results: NormalizedJob[] = []
-
-  for (const p of postings.slice(0, 50)) {  // cap at 50 to avoid too many detail calls
-    // Fetch job detail for description
-    let description = ''
-    try {
-      const detailRes = await fetch(
-        `https://api.smartrecruiters.com/v1/companies/${companyId}/postings/${p.id}`,
-        { next: { revalidate: 0 }, signal: AbortSignal.timeout(10000) }
-      )
-      if (detailRes.ok) {
+  // Fetch details in parallel batches to respect concurrency limit
+  const descriptions = new Map<string, string>()
+  for (let i = 0; i < postings.length; i += DETAIL_CONCURRENCY) {
+    const batch = postings.slice(i, i + DETAIL_CONCURRENCY)
+    const results = await Promise.allSettled(
+      batch.map(async p => {
+        const detailRes = await fetch(
+          `https://api.smartrecruiters.com/v1/companies/${companyId}/postings/${p.id}`,
+          { next: { revalidate: 0 }, signal: AbortSignal.timeout(10000) }
+        )
+        if (!detailRes.ok) return { id: p.id, text: '' }
         const detail: SRDetail = await detailRes.json()
         const secs = detail.jobAd?.sections ?? {}
-        description = [
+        const raw = [
           secs.companyDescription?.text,
           secs.jobDescription?.text,
           secs.qualifications?.text,
         ].filter(Boolean).join('\n\n')
-      }
-    } catch {
-      // Skip description if detail fails
+        return { id: p.id, text: stripHtml(raw) }
+      })
+    )
+    for (const r of results) {
+      if (r.status === 'fulfilled') descriptions.set(r.value.id, r.value.text)
     }
+  }
 
+  return postings.map(p => {
     const loc = p.location
     const locationStr = [loc?.city, loc?.region, loc?.country].filter(Boolean).join(', ')
       || (loc?.remote ? 'Remote' : '')
 
-    results.push({
+    return {
       company_name:    companyName,
       title:           p.name,
       location:        locationStr,
       remote_eligible: loc?.remote ? true : classifyRemoteEligibility(locationStr || null, 'smartrecruiters'),
       employment_type: 'full-time',
-      description,
-      apply_url:       p.applyUrl ?? `https://jobs.smartrecruiters.com/${companyId}/${p.uuid}`,
+      description:     descriptions.get(p.id) ?? '',
+      apply_url:       p.applyUrl ?? `https://jobs.smartrecruiters.com/${companyId}/${p.ref ?? p.id}`,
       external_id:     p.id,
       source:          'smartrecruiters',
       posted_at:       p.releasedDate ?? null,
-    })
-  }
-
-  return results
+    }
+  })
 }
