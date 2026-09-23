@@ -24,7 +24,8 @@ export async function POST(req: NextRequest) {
       .where(and(isNull(jobs.ai_canary), isNotNull(jobs.description)))
       .limit(limit)
   } catch (err) {
-    return NextResponse.json({ error: 'DB query failed', detail: (err as Error).message }, { status: 500 })
+    const e = err as Error & { cause?: Error }
+    return NextResponse.json({ error: 'DB query failed', detail: e.message, cause: e.cause?.message }, { status: 500 })
   }
 
   let flagged = 0
