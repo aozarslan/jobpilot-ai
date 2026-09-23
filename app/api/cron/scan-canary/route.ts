@@ -14,12 +14,14 @@ export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => ({}))
   const limit: number = typeof body.limit === 'number' ? body.limit : 5000
 
+  // Use proper Drizzle helpers instead of raw sql template for column IS NULL checks
+  const { isNull, isNotNull, and } = await import('drizzle-orm')
   let rows: { id: string; description: string | null; company_name: string; title: string }[]
   try {
     rows = await db
       .select({ id: jobs.id, description: jobs.description, company_name: jobs.company_name, title: jobs.title })
       .from(jobs)
-      .where(sql`${jobs.ai_canary} IS NULL AND ${jobs.description} IS NOT NULL`)
+      .where(and(isNull(jobs.ai_canary), isNotNull(jobs.description)))
       .limit(limit)
   } catch (err) {
     return NextResponse.json({ error: 'DB query failed', detail: (err as Error).message }, { status: 500 })
