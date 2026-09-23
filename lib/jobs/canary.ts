@@ -36,8 +36,15 @@ const EXPLICIT_PATTERNS: RegExp[] = [
   /\banti.?ai\s+(?:filter|check|test|verification)\b/i,
 ]
 
-/** Base64-like tokens (≥20 chars of base64 alphabet, possibly padded) */
-const BASE64_TOKEN_RE = /\b[A-Za-z0-9+/]{20,}={0,2}\b/g
+/**
+ * Base64-like tokens — used ONLY in post-generation validation, not for ingestion detection.
+ * Must be standalone (not embedded in URLs or tech stacks):
+ *   - Only [A-Za-z0-9+/] — no slashes next to letters like in URL paths
+ *   - 24+ chars to reduce false positives (standard base64 block size)
+ *   - Optional padding
+ * NOT used in detectAndStripCanary (too many false positives: URL fragments, tech stacks)
+ */
+const BASE64_TOKEN_RE = /(?<![/\w])[A-Za-z0-9+]{24,}={0,2}(?![/\w])/g
 
 /**
  * Zero-width / invisible Unicode characters.
@@ -70,16 +77,9 @@ export function detectAndStripCanary(description: string): CanaryResult {
     snippet = '<zero-width characters detected>'
   }
 
-  // 3. Base64-like tokens
-  if (!snippet) {
-    const b64 = description.match(BASE64_TOKEN_RE)
-    if (b64?.length) snippet = b64[0].slice(0, 100)
-  }
-
   // Clean the text regardless of detection (defensive)
   let cleanText = description
     .replace(ZERO_WIDTH_STRIP_RE, '')
-    .replace(new RegExp(BASE64_TOKEN_RE.source, 'g'), '')
     .replace(/\s{2,}/g, ' ')
     .trim()
 
