@@ -1,3 +1,9 @@
+# Cache node_modules between builds (keyed on package-lock.json), but NOT .next
+# so that code changes always trigger a fresh Next.js compile.
+# Without this, npm ci re-downloads + re-installs all packages every build (~9 min).
+[phases.install]
+cmds = ["npm ci"]
+cacheDirectories = ["node_modules"]
+
 [phases.build]
 cmds = ["npm run build"]
-cacheDirectories = ["/root/.npm"]
