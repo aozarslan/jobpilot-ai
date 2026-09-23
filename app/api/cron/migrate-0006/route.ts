@@ -31,10 +31,10 @@ export async function POST(req: NextRequest) {
     results.push('backfill first_seen_at: ok')
   } catch (e) { results.push(`backfill: ${(e as Error).message}`) }
 
-  // Reset ai_canary to NULL so scan-canary can scan all rows
-  // (migration set DEFAULT false which marks everything as "clean" before scanning)
+  // Reset ALL ai_canary to NULL so scan-canary rescans from scratch
+  // (needed after initial migration default + false-positive base64 scan)
   try {
-    await db.execute(sql`UPDATE "jobs" SET "ai_canary" = NULL WHERE "ai_canary" = false`)
+    await db.execute(sql`UPDATE "jobs" SET "ai_canary" = NULL, "canary_snippet" = NULL`)
     results.push(`reset ai_canary to NULL: ok`)
   } catch (e) { results.push(`reset ai_canary: ${(e as Error).message}`) }
 
