@@ -80,7 +80,9 @@ Return ONLY valid JSON:
     messages: [{ role: 'user', content: prompt }],
   })
 
-  const raw = message.content[0].type === 'text' ? message.content[0].text : '{}'
+  const rawText = message.content[0].type === 'text' ? message.content[0].text : '{}'
+  // Strip markdown code fences if present (e.g. ```json ... ```)
+  const raw = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```\s*$/i, '').trim()
   const parsed = JSON.parse(raw)
 
   return {
