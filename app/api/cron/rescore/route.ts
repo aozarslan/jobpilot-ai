@@ -89,6 +89,7 @@ export async function POST(req: NextRequest) {
 
       const old = scoreMap.get(jobId)!
       results.push({
+        jobId: jobId,
         company: job.company_name,
         title: job.title,
         old_fit_score:       old.old_fit_score,

@@ -45,13 +45,19 @@ export async function GET(req: NextRequest) {
   }))
 
   // Top queued jobs (for cron/draft): sorted by fit_score desc
-  const queuedJobs = await db
-    .select({ id: jobs.id, company: jobs.company_name, title: jobs.title, fit_score: job_scores.fit_score })
-    .from(jobs)
-    .innerJoin(job_scores, eq(jobs.id, job_scores.job_id))
-    .where(eq(jobs.status, 'queued'))
-    .orderBy(desc(job_scores.fit_score))
-    .limit(20)
+  const { inArray } = await import('drizzle-orm')
+  const queuedJobRows = await db
+    .select({ id: jobs.id, company: jobs.company_name, title: jobs.title })
+    .from(jobs).where(eq(jobs.status, 'queued')).limit(20)
+  const queuedJobIds = queuedJobRows.map(j => j.id)
+  const queuedScores = queuedJobIds.length > 0
+    ? await db.select({ job_id: job_scores.job_id, fit_score: job_scores.fit_score })
+        .from(job_scores).where(inArray(job_scores.job_id, queuedJobIds))
+    : []
+  const scoreByJobId = new Map(queuedScores.map(s => [s.job_id, s.fit_score]))
+  const queuedJobs = queuedJobRows
+    .map(j => ({ id: j.id, company: j.company, title: j.title, fit_score: scoreByJobId.get(j.id) ?? null }))
+    .sort((a, b) => (b.fit_score ?? 0) - (a.fit_score ?? 0))
 
   const cvRows = await db
     .select({ variant: cv_versions.variant, version: cv_versions.version, approved: cv_versions.approved, filename: cv_versions.filename, created_at: cv_versions.created_at })
