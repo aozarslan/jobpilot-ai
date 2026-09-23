@@ -78,7 +78,7 @@ export const jobs = pgTable('jobs', {
   first_seen_at:    timestamp('first_seen_at').defaultNow(),  // reliable fallback when posted_at is stale
   ingested_at:      timestamp('ingested_at').defaultNow(),
   status:           text('status').default('new'),
-  ai_canary:        boolean('ai_canary').default(false),      // true if description contains AI-detection trap
+  ai_canary:        boolean('ai_canary'),                     // null=unscanned, false=clean, true=has canary trap
   canary_snippet:   text('canary_snippet'),                   // matched phrase that triggered the flag
 }, (table) => ({
   dedup_idx: uniqueIndex('jobs_dedup_idx').on(table.company_name, table.title, table.external_id),
