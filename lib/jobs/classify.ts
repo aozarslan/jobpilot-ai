@@ -1,0 +1,101 @@
+/**
+ * Remote eligibility classification and pre-filter for Turkish remote engineer job search.
+ */
+
+/**
+ * Classify a job's remote eligibility based on location text and source.
+ * Returns: true = yes (reachable from Turkey), false = no, null = unclear
+ */
+export function classifyRemoteEligibility(
+  location: string | null,
+  source: string
+): boolean | null {
+  const AGG_SOURCES = ['remotive', 'remoteok', 'himalayas', 'wwr']
+
+  if (!location) {
+    // Aggregate remote boards → assumed globally accessible
+    return AGG_SOURCES.includes(source) ? true : null
+  }
+
+  const loc = location.toLowerCase().trim()
+
+  // 1. Turkey / EMEA / global → YES (highest priority — overrides all below)
+  if (/\b(turkey|türkiye|istanbul|ankara|izmir)\b/.test(loc)) return true
+  if (/\b(worldwide|anywhere|global|emea)\b/.test(loc)) return true
+  if (/remote.*(europe|emea|global|worldwide|anywhere)/i.test(loc)) return true
+  if (/(europe|emea|global|worldwide|anywhere).*remote/i.test(loc)) return true
+
+  // 2. Standalone "Remote" / "WFH" (no country qualifier) → YES
+  if (/^(remote|work from home|wfh)$/i.test(loc)) return true
+  if (/^remote[,\s]*(any|international|open to|full)/i.test(loc)) return true
+
+  // 3. Multi-word restrictive phrases → NO
+  if (
+    /\bnorth america\b/i.test(loc) ||
+    /\bus[/\s]*canada\b/i.test(loc) ||
+    /\bamericas\b/i.test(loc) ||
+    /\blatam\b/i.test(loc) ||
+    /\bapac\b/i.test(loc) ||
+    /must reside in/i.test(loc)
+  ) return false
+
+  // 4. Single-country qualifier → NO
+  const COUNTRY_NO =
+    /\b(united states?|usa?\b|us remote|canada|australia|united kingdom|uk\b|germany|france|netherlands|spain|poland|portugal|sweden|norway|denmark|finland|belgium|switzerland|austria|ireland|italy|india|singapore|brazil|mexico|israel|czechia|czech republic|hungary|romania|bulgaria|croatia|latvia|lithuania|estonia|south korea|japan|china)\b/i
+  if (COUNTRY_NO.test(loc)) return false
+
+  // 5. Specific onsite location (City, State/Country) with no remote mention → NO
+  if (!/remote|wfh|work from home/i.test(loc) && /[,;]/.test(loc)) return false
+
+  return null // unclear
+}
+
+/**
+ * Pre-filter: must pass ALL criteria before being eligible for AI scoring.
+ * Returns true if the job should be scored.
+ */
+export function passesPreFilter(job: {
+  title: string
+  remote_eligible: boolean | null
+  posted_at: Date | null
+}): boolean {
+  const t = job.title.toLowerCase()
+
+  // 1. remote_eligible must not be explicitly no
+  if (job.remote_eligible === false) return false
+
+  // 2. Must be an engineering/technical role
+  const ENGINEERING_RE =
+    /\b(software|engineer|developer|programmer|devops|sre|site reliability|platform|backend|front.?end|full.?stack|fullstack|mobile|ios|android|infrastructure|cloud|data engineer|ml engineer|machine learning|ai engineer|computer vision|nlp|security engineer|embedded)\b/i
+  if (!ENGINEERING_RE.test(t)) return false
+
+  // 3. Exclude non-engineering roles that might match engineering keywords
+  const NON_ENG_RE =
+    /\b(sales engineer|solutions engineer|customer engineer|support engineer|account executive|account manager|marketing|designer\b|product manager|product owner|customer success|customer support|recruiter|talent acquisition|legal|finance|accounting|hr\b|people ops|content|copywriter|business analyst)\b/i
+  if (NON_ENG_RE.test(t)) return false
+
+  // 4. Exclude too-senior roles (keep Junior, Mid, Senior as stretch)
+  const TOO_SENIOR_RE =
+    /\b(staff\b|principal\b|lead\b|head of|director|vp\b|vice president|manager\b|chief\b|architect\b)\b/i
+  if (TOO_SENIOR_RE.test(t)) return false
+
+  // 5. Posted within last 30 days (only if date exists)
+  if (job.posted_at) {
+    const cutoff = new Date()
+    cutoff.setDate(cutoff.getDate() - 30)
+    if (job.posted_at < cutoff) return false
+  }
+
+  return true
+}
+
+/**
+ * Pre-filter priority score for ordering:
+ * Higher = should be scored first.
+ * remote=yes + newest → highest
+ */
+export function preFilterPriority(remote_eligible: boolean | null, posted_at: Date | null): number {
+  const remoteScore = remote_eligible === true ? 2 : 1  // yes=2, unclear=1
+  const ageMs = posted_at ? posted_at.getTime() : 0
+  return remoteScore * 1e13 + ageMs
+}

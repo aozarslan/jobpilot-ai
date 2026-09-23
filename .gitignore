@@ -36,6 +36,13 @@ yarn-error.log*
 # vercel
 .vercel
 
+# CV PDFs — contain PII, stored in DB
+cv/*.pdf
+/tmp/
+
+# Claude Code memory (session-local)
+.claude/
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

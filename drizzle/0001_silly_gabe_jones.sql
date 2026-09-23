@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "jobs_dedup_idx" ON "jobs" USING btree ("company_name","title","external_id");

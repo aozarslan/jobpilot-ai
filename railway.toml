@@ -1,0 +1,5 @@
+[deploy]
+startCommand = "npm start"
+preDeployCommand = "tsx lib/db/migrate.ts && tsx lib/db/seed.ts && tsx lib/db/seed-profile.ts"
+healthcheckPath = "/api/ping"
+healthcheckTimeout = 30
