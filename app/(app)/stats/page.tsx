@@ -1,6 +1,6 @@
 import { db } from '@/lib/db'
 import { applications, jobs, logs as logsTable } from '@/lib/db/schema'
-import { desc, gte, eq } from 'drizzle-orm'
+import { desc, gte, eq, ne, or, isNull } from 'drizzle-orm'
 import { formatDistanceToNow } from 'date-fns'
 
 export const revalidate = 0
@@ -18,6 +18,7 @@ export default async function StatsPage() {
       })
       .from(applications)
       .leftJoin(jobs, eq(applications.job_id, jobs.id))
+      .where(or(isNull(jobs.source), ne(jobs.source, 'test')))  // exclude test emails
       .orderBy(desc(applications.created_at)),
     db.select().from(logsTable).orderBy(desc(logsTable.created_at)).limit(20),
     db
