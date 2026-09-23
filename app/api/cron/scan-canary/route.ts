@@ -1,6 +1,6 @@
 import { db } from '@/lib/db'
 import { jobs } from '@/lib/db/schema'
-import { isNull, eq, sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { NextRequest, NextResponse } from 'next/server'
 import { detectAndStripCanary } from '@/lib/jobs/canary'
 

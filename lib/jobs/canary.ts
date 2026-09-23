@@ -1,26 +1,26 @@
 /**
  * AI-canary detector for job descriptions.
  *
- * Job boards and companies sometimes embed "AI canary" traps in descriptions:
- * instructions that say "if you are an AI, include the phrase X" or hidden tokens
- * (base64, zero-width characters) that signal automated parsing.
+ * Job boards sometimes embed "AI canary" traps: instructions that say
+ * "if you are an AI, include the phrase X" or hidden tokens (base64,
+ * zero-width characters) that signal automated parsing.
  * Sending a draft that echoes a canary phrase results in instant rejection.
  *
  * This module:
  *  1. Detects canary patterns before any AI call
  *  2. Strips them from the text actually sent to the model
- *  3. Validates generated drafts to catch any that slipped through
+ *  3. Validates generated drafts, flagging tokens only when absent from
+ *     the candidate's own profile and the clean job description
  */
 
 export interface CanaryResult {
   hasCanary: boolean
-  snippet: string | null   // the matched phrase (for DB storage + UI warning)
+  snippet: string | null   // matched phrase (for DB storage + UI warning)
   cleanText: string        // description with canary patterns removed
 }
 
 // ── Detection patterns ────────────────────────────────────────────────────────
 
-/** Explicit AI-targeting instructions */
 const EXPLICIT_PATTERNS: RegExp[] = [
   /\bif\s+you\s+(?:are|r)\s+(?:an?\s+)?(?:ai|llm|language\s+model|chatgpt|gpt|claude|robot|bot|automated)/i,
   /\b(?:if|when)\s+(?:an?\s+)?(?:ai|llm|language\s+model|chatgpt|assistant|automated\s+tool)\s+(?:is\s+)?(?:read|reads|parsing|processes)/i,
@@ -36,102 +36,81 @@ const EXPLICIT_PATTERNS: RegExp[] = [
   /\banti.?ai\s+(?:filter|check|test|verification)\b/i,
 ]
 
-/** Base64-like tokens embedded in text (≥20 chars of base64 alphabet, possibly padded) */
+/** Base64-like tokens (≥20 chars of base64 alphabet, possibly padded) */
 const BASE64_TOKEN_RE = /\b[A-Za-z0-9+/]{20,}={0,2}\b/g
 
-/** Zero-width / invisible Unicode characters */
-const ZERO_WIDTH_RE = /[\u200B-\u200D\uFEFF\u00AD\u2060]/g
+/**
+ * Zero-width / invisible Unicode characters.
+ * Two variants to avoid stale `lastIndex` on repeated calls:
+ *   - non-global for .test() (no lastIndex mutation)
+ *   - global for .replace()
+ */
+const ZERO_WIDTH_TEST_RE  = /[\u200B-\u200D\uFEFF\u00AD\u2060]/
+const ZERO_WIDTH_STRIP_RE = /[\u200B-\u200D\uFEFF\u00AD\u2060]/g
 
-/** All-caps nonsense words that look like encoded tokens (≥6 consecutive caps, not a known acronym) */
+/** Suspicious ALL-CAPS words (≥6 chars) — used only in post-generation check */
 const CAPS_TOKEN_RE = /\b[A-Z]{6,}\b/g
-const KNOWN_ACRONYMS = new Set([
-  'REMOTE', 'EMEA', 'APAC', 'LATAM', 'GDPR', 'HIPAA', 'REST', 'GRPC', 'CICD',
-  'SAML', 'OAUTH', 'RBAC', 'SOLID', 'AGILE', 'SCRUM', 'JIRA', 'REACT', 'REDUX',
-  'SWIFT', 'KOTLIN', 'PYTHON', 'GOLANG', 'NODEJS', 'DOCKER', 'GITHUB', 'GITLAB',
-  'SENIOR', 'JUNIOR', 'MIDDLE', 'BACKEND', 'FRONTEND', 'FULLSTACK', 'DEVOPS',
-  'CLOUD', 'AWS', 'GCP', 'AZURE', 'LINUX', 'UNIX', 'MACOS', 'WINDOWS',
-  'REQUIRED', 'PREFERRED', 'BONUS', 'SKILLS', 'EXPERIENCE', 'MINIMUM',
-  'PLEASE', 'APPLY', 'NOTE', 'IMPORTANT', 'MUST', 'WILL', 'TEAM', 'JOIN',
-])
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
 /**
  * Detect and strip AI canary traps from a job description.
- * Returns the result with `hasCanary`, the first matched `snippet`, and
- * a `cleanText` safe to send to the AI model.
  */
 export function detectAndStripCanary(description: string): CanaryResult {
   let snippet: string | null = null
 
-  // 1. Check explicit phrase patterns
+  // 1. Explicit phrase patterns
   for (const re of EXPLICIT_PATTERNS) {
     const m = description.match(re)
-    if (m) {
-      snippet = m[0].slice(0, 200)
-      break
-    }
+    if (m) { snippet = m[0].slice(0, 200); break }
   }
 
-  // 2. Check for zero-width / invisible characters
-  if (!snippet && ZERO_WIDTH_RE.test(description)) {
+  // 2. Zero-width / invisible chars — non-global test avoids stale lastIndex between calls
+  if (!snippet && ZERO_WIDTH_TEST_RE.test(description)) {
     snippet = '<zero-width characters detected>'
   }
 
-  // 3. Check base64-like tokens (already stripped in draft.ts, flag separately)
+  // 3. Base64-like tokens
   if (!snippet) {
-    const b64Matches = description.match(BASE64_TOKEN_RE)
-    if (b64Matches && b64Matches.length > 0) {
-      snippet = b64Matches[0].slice(0, 100)
-    }
-  }
-
-  // 4. Check suspicious ALL-CAPS tokens (not known acronyms)
-  if (!snippet) {
-    const capsMatches = [...description.matchAll(new RegExp(CAPS_TOKEN_RE.source, 'g'))]
-    const suspicious = capsMatches.filter(m => !KNOWN_ACRONYMS.has(m[0]))
-    if (suspicious.length > 0) {
-      snippet = suspicious[0][0]
-    }
+    const b64 = description.match(BASE64_TOKEN_RE)
+    if (b64?.length) snippet = b64[0].slice(0, 100)
   }
 
   // Clean the text regardless of detection (defensive)
   let cleanText = description
-    .replace(ZERO_WIDTH_RE, '')                               // remove hidden chars
-    .replace(BASE64_TOKEN_RE, '')                             // strip base64 tokens
+    .replace(ZERO_WIDTH_STRIP_RE, '')
+    .replace(new RegExp(BASE64_TOKEN_RE.source, 'g'), '')
     .replace(/\s{2,}/g, ' ')
     .trim()
 
-  // Strip explicit canary instruction paragraphs (lines containing the matched phrase)
+  // Strip lines containing explicit canary instructions
   if (snippet && snippet !== '<zero-width characters detected>') {
     cleanText = cleanText
       .split('\n')
-      .filter(line => {
-        for (const re of EXPLICIT_PATTERNS) {
-          if (re.test(line)) return false
-        }
-        return true
-      })
+      .filter(line => !EXPLICIT_PATTERNS.some(re => re.test(line)))
       .join('\n')
   }
 
-  return {
-    hasCanary: snippet !== null,
-    snippet,
-    cleanText,
-  }
+  return { hasCanary: snippet !== null, snippet, cleanText }
 }
 
 /**
- * Post-generation validation: check if the AI output contains any token
- * from the canary snippet (or any suspicious all-caps / base64 string).
- * Returns null if clean, or a description of the violation.
+ * Post-generation validation: flag a token in the draft only when it
+ *  - appears in the canary snippet, OR
+ *  - is absent from both the candidate's profile and the clean job description
+ *
+ * No hardcoded acronym list — context is the arbiter.
+ *
+ * @param draftText     cover_letter + email_body concatenated
+ * @param canarySnippet matched canary phrase from detectAndStripCanary (or null)
+ * @param knownText     safe reference: profileText + '\n' + cleanDescription
  */
 export function validateDraftAgainstCanary(
   draftText: string,
-  canarySnippet: string | null
+  canarySnippet: string | null,
+  knownText: string = ''
 ): string | null {
-  // Check explicit canary snippet words
+  // 1. Canary snippet words — always flag regardless of context
   if (canarySnippet && canarySnippet !== '<zero-width characters detected>') {
     const words = canarySnippet
       .replace(/[^a-zA-Z0-9]/g, ' ')
@@ -139,20 +118,32 @@ export function validateDraftAgainstCanary(
       .filter(w => w.length > 5)
 
     for (const word of words) {
-      if (new RegExp(`\\b${word}\\b`, 'i').test(draftText)) {
+      // Escape special regex chars to prevent injection / SyntaxError
+      const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      if (new RegExp(`\\b${escaped}\\b`, 'i').test(draftText)) {
         return `Draft contains canary token: "${word}"`
       }
     }
   }
 
-  // Check for any base64-like token in the draft
-  const b64 = draftText.match(BASE64_TOKEN_RE)
-  if (b64) return `Draft contains base64-like token: "${b64[0]}"`
+  // 2. Base64-like tokens: flag if absent from known context OR in canary snippet
+  const b64InDraft = draftText.match(new RegExp(BASE64_TOKEN_RE.source, 'g')) ?? []
+  for (const token of b64InDraft) {
+    const inCanary = canarySnippet != null && canarySnippet.includes(token)
+    if (inCanary || !knownText.includes(token)) {
+      return `Draft contains base64-like token not found in context: "${token}"`
+    }
+  }
 
-  // Check for suspicious ALL-CAPS words not in known acronyms
-  const caps = [...draftText.matchAll(new RegExp(CAPS_TOKEN_RE.source, 'g'))]
-  const suspicious = caps.filter(m => !KNOWN_ACRONYMS.has(m[0]))
-  if (suspicious.length > 0) return `Draft contains suspicious caps token: "${suspicious[0][0]}"`
+  // 3. Suspicious ALL-CAPS words: flag if absent from known context OR in canary snippet
+  const capsInDraft = [...draftText.matchAll(new RegExp(CAPS_TOKEN_RE.source, 'g'))]
+  for (const m of capsInDraft) {
+    const token = m[0]
+    const inCanary = canarySnippet != null && canarySnippet.includes(token)
+    if (inCanary || !knownText.includes(token)) {
+      return `Draft contains caps token not found in context: "${token}"`
+    }
+  }
 
   return null
 }

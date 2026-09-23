@@ -107,9 +107,10 @@ Return ONLY valid JSON:
     const raw = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```\s*$/i, '').trim()
     const parsed = JSON.parse(raw)
 
-    // Post-generation canary check
+    // Post-generation canary check — flag tokens absent from known safe context
     const draftFull = `${parsed.cover_letter ?? ''} ${parsed.email_body ?? ''}`
-    const violation = validateDraftAgainstCanary(draftFull, effectiveSnippet)
+    const knownText = `${profileText}\n${cleanDescription}`
+    const violation = validateDraftAgainstCanary(draftFull, effectiveSnippet, knownText)
 
     if (!violation) {
       return {
