@@ -14,7 +14,15 @@ export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => ({}))
   const limit: number = typeof body.limit === 'number' ? body.limit : 5000
 
-  // Use proper Drizzle helpers instead of raw sql template for column IS NULL checks
+  // Probe: check if ai_canary column exists by running a simple select
+  try {
+    const probe = await db.select({ id: jobs.id, canary: jobs.ai_canary }).from(jobs).limit(1)
+    if (!probe) throw new Error('probe returned null')
+  } catch (err) {
+    const e = err as Error & { cause?: unknown }
+    return NextResponse.json({ error: 'column probe failed', detail: e.message, rawCause: String(e.cause) }, { status: 500 })
+  }
+
   const { isNull, isNotNull, and } = await import('drizzle-orm')
   let rows: { id: string; description: string | null; company_name: string; title: string }[]
   try {
@@ -24,8 +32,8 @@ export async function POST(req: NextRequest) {
       .where(and(isNull(jobs.ai_canary), isNotNull(jobs.description)))
       .limit(limit)
   } catch (err) {
-    const e = err as Error & { cause?: Error }
-    return NextResponse.json({ error: 'DB query failed', detail: e.message, cause: e.cause?.message }, { status: 500 })
+    const e = err as Error & { cause?: unknown }
+    return NextResponse.json({ error: 'main query failed', detail: e.message, rawCause: String(e.cause) }, { status: 500 })
   }
 
   let flagged = 0
