@@ -37,18 +37,23 @@ export default async function JobsPage({
     .orderBy(desc(jobs.ingested_at))
     .limit(100)
 
-  const statusList = ['new', 'scoring', 'queued', 'skipped', 'applied', 'closed']
+  const statusList = ['new', 'scoring', 'queued', 'skipped', 'same_company_hold', 'applied', 'closed']
 
   return (
     <div className="max-w-4xl mx-auto py-8 px-6 space-y-5">
-      <h1 className="text-xl font-bold">Jobs</h1>
+      <div className="flex items-center justify-between">
+        <h1 className="text-xl font-bold">Jobs</h1>
+        <Link href="/jobs/add">
+          <Badge variant="outline" className="cursor-pointer text-xs">+ Add job</Badge>
+        </Link>
+      </div>
 
       {/* Filters */}
       <div className="flex gap-6 text-xs">
         <div className="flex gap-1.5 flex-wrap">
           {statusList.map(s => (
             <Link key={s} href={`/jobs?status=${s}${source ? `&source=${source}` : ''}`}>
-              <Badge variant={status === s ? 'default' : 'outline'} className="cursor-pointer capitalize">{s}</Badge>
+              <Badge variant={status === s ? 'default' : 'outline'} className="cursor-pointer capitalize">{s.replace(/_/g, ' ')}</Badge>
             </Link>
           ))}
         </div>

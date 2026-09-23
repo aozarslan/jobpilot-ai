@@ -71,12 +71,17 @@ export function passesPreFilter(job: {
 
   // 2. Must be an engineering/technical role
   const ENGINEERING_RE =
-    /\b(software|engineer|developer|programmer|devops|sre|site reliability|platform|backend|front.?end|full.?stack|fullstack|mobile|ios|android|infrastructure|cloud|data engineer|ml engineer|machine learning|ai engineer|computer vision|nlp|security engineer|embedded)\b/i
+    /\b(software|engineer|developer|programmer|devops|sre|site reliability|platform|backend|back.?end|front.?end|full.?stack|fullstack|mobile|ios|android|infrastructure|cloud|data engineer|ml engineer|machine learning|ai engineer|computer vision|nlp|security engineer|embedded)\b/i
   if (!ENGINEERING_RE.test(t)) return false
 
-  // 3. Exclude non-engineering roles that might match engineering keywords
+  // 3a. Must have a software/digital signal (exclude mechanical, electrical, civil, etc.)
+  const SOFTWARE_SIGNAL_RE =
+    /\b(software|backend|back.?end|full.?stack|fullstack|frontend|front.?end|web|platform|ml|machine learning|ai\b|data engineer|developer|programmer|sde|devops|sre|cloud|infrastructure|security engineer|nlp|computer vision|embedded)\b/i
+  if (!SOFTWARE_SIGNAL_RE.test(t)) return false
+
+  // 3b. Exclude non-software engineering and non-engineering roles
   const NON_ENG_RE =
-    /\b(sales engineer|solutions engineer|customer engineer|support engineer|account executive|account manager|marketing|designer\b|product manager|product owner|customer success|customer support|recruiter|talent acquisition|legal|finance|accounting|hr\b|people ops|content|copywriter|business analyst)\b/i
+    /\b(mechanical engineer|electrical engineer|civil engineer|hardware engineer|documentation engineer|technical writer|ios engineer|android engineer|mobile engineer|qa engineer|quality assurance|test engineer|sales engineer|solutions engineer|solutions consultant|customer engineer|support engineer|account executive|account manager|marketing|designer\b|product manager|product owner|customer success|customer support|recruiter|talent acquisition|legal|finance|accounting|hr\b|people ops|content|copywriter|business analyst)\b/i
   if (NON_ENG_RE.test(t)) return false
 
   // 4. Exclude too-senior roles (keep Junior, Mid, Senior as stretch)

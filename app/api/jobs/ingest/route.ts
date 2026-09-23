@@ -13,6 +13,7 @@ import { fetchWWRJobs } from '@/lib/ats/wwr'
 import { fetchSmartRecruitersJobs } from '@/lib/ats/smartrecruiters'
 import { fetchWorkableJobs } from '@/lib/ats/workable'
 import { fetchRecruiteeJobs } from '@/lib/ats/recruitee'
+import { fetchTeamtailorJobs } from '@/lib/ats/teamtailor'
 import { classifyRemoteEligibility } from '@/lib/jobs/classify'
 
 // Can be triggered by cron (with CRON_SECRET) or by an authenticated user
@@ -68,6 +69,7 @@ export async function POST(req: NextRequest) {
     smartrecruiters:  fetchSmartRecruitersJobs,
     workable:         fetchWorkableJobs,
     recruitee:        fetchRecruiteeJobs,
+    teamtailor:       fetchTeamtailorJobs,
   }
 
   const CONCURRENCY = 10

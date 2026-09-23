@@ -1,6 +1,6 @@
 import { db } from '@/lib/db'
 import { applications, companies, jobs, profile, logs } from '@/lib/db/schema'
-import { eq } from 'drizzle-orm'
+import { eq, and, inArray, ne } from 'drizzle-orm'
 import { NextRequest, NextResponse } from 'next/server'
 import { draftApplication, CanaryLeakError } from '@/lib/claude/draft'
 import { detectAndStripCanary } from '@/lib/jobs/canary'
@@ -22,6 +22,17 @@ export async function POST(req: NextRequest) {
   if (!profileRows[0]) return NextResponse.json({ error: 'No profile' }, { status: 400 })
   const profileText = buildProfileText(profileRows[0])
 
+  // Track companies we've already drafted in this batch to enforce one-per-company
+  const draftedCompanies = new Set<string>()
+
+  // Also load companies that already have a live draft/sent/applied application
+  const existingApps = await db
+    .select({ company_name: jobs.company_name })
+    .from(applications)
+    .innerJoin(jobs, eq(applications.job_id, jobs.id))
+    .where(inArray(applications.status, ['draft', 'review_manually', 'sent', 'applied', 'replied']))
+  for (const a of existingApps) draftedCompanies.add(a.company_name.toLowerCase())
+
   const results = []
   let totalTokens = 0
 
@@ -38,6 +49,14 @@ export async function POST(req: NextRequest) {
       .where(eq(jobs.id, jobId)).limit(1)
     if (!jobRows[0]) { results.push({ jobId, error: 'not_found' }); continue }
     const { job, is_turkish: companyIsTurkish } = jobRows[0]
+
+    // One application per company: hold lower-scored jobs if company already has one
+    const companyKey = job.company_name.toLowerCase()
+    if (draftedCompanies.has(companyKey)) {
+      await db.update(jobs).set({ status: 'same_company_hold' }).where(eq(jobs.id, jobId))
+      results.push({ jobId, skipped: 'same_company_hold', company: job.company_name })
+      continue
+    }
 
     const emailMatch = job.description?.match(/[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}/g)
     const careerEmail = emailMatch?.find((e: string) => /recruit|career|hr|job|talent|hiring|apply/i.test(e)) ?? emailMatch?.[0] ?? null
@@ -68,7 +87,8 @@ export async function POST(req: NextRequest) {
         cv_variant: cvVariant,
         apply_email: careerEmail,
         apply_email_source: careerEmail ? 'careers_page' : null,
-        status: canaryCheck.hasCanary ? 'draft' : 'draft',  // always draft; canary shown in UI
+        // Canary jobs need manual review before sending; never auto-queue them
+        status: canaryCheck.hasCanary ? 'review_manually' : 'draft',
       }).returning({ id: applications.id })
 
       await db.insert(logs).values({
@@ -77,6 +97,7 @@ export async function POST(req: NextRequest) {
         tokens_used: draft.tokens_used,
       })
 
+      draftedCompanies.add(companyKey)
       results.push({
         jobId,
         applicationId: inserted[0].id,

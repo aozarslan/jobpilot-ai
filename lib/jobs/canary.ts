@@ -72,10 +72,9 @@ export function detectAndStripCanary(description: string): CanaryResult {
     if (m) { snippet = m[0].slice(0, 200); break }
   }
 
-  // 2. Zero-width / invisible chars — non-global test avoids stale lastIndex between calls
-  if (!snippet && ZERO_WIDTH_TEST_RE.test(description)) {
-    snippet = '<zero-width characters detected>'
-  }
+  // 2. Zero-width / invisible chars — strip silently; NOT a canary signal on their own.
+  //    Boards like Fivetran add these as accessibility chars or tracking, but they
+  //    don't actually instruct the AI to do anything. Only explicit instructions count.
 
   // Clean the text regardless of detection (defensive)
   let cleanText = description
@@ -84,7 +83,7 @@ export function detectAndStripCanary(description: string): CanaryResult {
     .trim()
 
   // Strip lines containing explicit canary instructions
-  if (snippet && snippet !== '<zero-width characters detected>') {
+  if (snippet) {
     cleanText = cleanText
       .split('\n')
       .filter(line => !EXPLICIT_PATTERNS.some(re => re.test(line)))
