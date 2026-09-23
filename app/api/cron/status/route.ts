@@ -44,6 +44,15 @@ export async function GET(req: NextRequest) {
     title: j.title, remote_eligible: j.remote_eligible ?? null, posted_at: j.posted_at ?? null,
   }))
 
+  // Top queued jobs (for cron/draft): sorted by fit_score desc
+  const queuedJobs = await db
+    .select({ id: jobs.id, company: jobs.company_name, title: jobs.title, fit_score: job_scores.fit_score })
+    .from(jobs)
+    .innerJoin(job_scores, eq(jobs.id, job_scores.job_id))
+    .where(eq(jobs.status, 'queued'))
+    .orderBy(desc(job_scores.fit_score))
+    .limit(20)
+
   const cvRows = await db
     .select({ variant: cv_versions.variant, version: cv_versions.version, approved: cv_versions.approved, filename: cv_versions.filename, created_at: cv_versions.created_at })
     .from(cv_versions).orderBy(desc(cv_versions.created_at))
@@ -65,6 +74,7 @@ export async function GET(req: NextRequest) {
       passing: turkPassing.length,
       examples: turkPassing.slice(0, 10).map(j => ({ title: j.title, company: j.company_name, location: j.location, re: j.remote_eligible })),
     },
+    queuedJobs,
     cvVersions: cvRows,
     companies: { total: compTotal[0].n, active: compActive[0].n, turkish: compTurkish[0].n, jobsWithNoCompanyId: noCompId[0].n },
     recentLogs,
