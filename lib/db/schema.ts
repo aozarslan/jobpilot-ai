@@ -53,10 +53,13 @@ export const companies = pgTable('companies', {
   ats_board_token:text('ats_board_token'),
   is_turkish:     boolean('is_turkish').default(false),
   country:        text('country').default('US'),
-  notes:          text('notes'),
-  is_active:      boolean('is_active').default(true),
-  last_checked_at:timestamp('last_checked_at'),
-  created_at:     timestamp('created_at').defaultNow(),
+  notes:                    text('notes'),
+  is_active:                boolean('is_active').default(true),
+  last_checked_at:          timestamp('last_checked_at'),
+  speculative_email:        text('speculative_email'),
+  speculative_email_source: text('speculative_email_source'),
+  speculative_last_sent_at: timestamp('speculative_last_sent_at'),
+  created_at:               timestamp('created_at').defaultNow(),
 })
 
 export const jobs = pgTable('jobs', {
@@ -116,6 +119,8 @@ export const applications = pgTable('applications', {
   last_reply_at:      timestamp('last_reply_at'),
   follow_up_drafted:  boolean('follow_up_drafted').default(false),
   follow_up_sent:     boolean('follow_up_sent').default(false),
+  source:             text('source').default('job'),   // 'job' | 'speculative'
+  company_id:         uuid('company_id').references(() => companies.id),
   created_at:         timestamp('created_at').defaultNow(),
   updated_at:         timestamp('updated_at').defaultNow(),
 })

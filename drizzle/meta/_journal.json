@@ -57,6 +57,13 @@
       "when": 1758988800000,
       "tag": "0007_add_direct_apply",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1769075200000,
+      "tag": "0008_speculative",
+      "breakpoints": true
     }
   ]
 }

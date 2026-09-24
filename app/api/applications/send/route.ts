@@ -1,5 +1,5 @@
 import { db } from '@/lib/db'
-import { applications, jobs, send_queue, logs } from '@/lib/db/schema'
+import { applications, companies, jobs, send_queue, logs } from '@/lib/db/schema'
 import { eq, lte, asc } from 'drizzle-orm'
 import { getSession } from '@/lib/auth/session'
 import { NextRequest, NextResponse } from 'next/server'
@@ -44,17 +44,20 @@ export async function POST(req: NextRequest) {
   // Get due queue items
   const dueQueueItems = await db
     .select({
-      queue_id:    send_queue.id,
-      app_id:      applications.id,
-      email_body:  applications.email_body,
-      apply_email: applications.apply_email,
-      cv_variant:  applications.cv_variant,
-      job_title:   jobs.title,
-      job_company: jobs.company_name,
+      queue_id:         send_queue.id,
+      app_id:           applications.id,
+      email_body:       applications.email_body,
+      apply_email:      applications.apply_email,
+      cv_variant:       applications.cv_variant,
+      source:           applications.source,
+      job_title:        jobs.title,
+      job_company:      jobs.company_name,
+      spec_company:     companies.name,
     })
     .from(send_queue)
     .leftJoin(applications, eq(send_queue.application_id, applications.id))
     .leftJoin(jobs, eq(applications.job_id, jobs.id))
+    .leftJoin(companies, eq(applications.company_id, companies.id))
     .where(lte(send_queue.scheduled_at, now))
     .orderBy(asc(send_queue.scheduled_at))
     .limit(1)
@@ -74,9 +77,17 @@ export async function POST(req: NextRequest) {
     }
 
     try {
+      const isSpeculative = item.source === 'speculative'
+      const subject = isSpeculative
+        ? `Yazılım Mühendisi Başvurusu`
+        : `Application – ${item.job_title}`
+      const logTarget = isSpeculative
+        ? `${item.spec_company} (speculative)`
+        : `${item.job_title} at ${item.job_company}`
+
       const { threadId, messageId } = await sendEmail({
         to: item.apply_email,
-        subject: `Application – ${item.job_title}`,
+        subject,
         body: item.email_body ?? '',
         auth,
         cvVariant: (item.cv_variant as 'tr' | 'global') ?? 'global',
@@ -91,9 +102,23 @@ export async function POST(req: NextRequest) {
         updated_at:       now,
       }).where(eq(applications.id, item.app_id))
 
+      // Update company's speculative_last_sent_at
+      if (isSpeculative) {
+        const appRow = await db
+          .select({ company_id: applications.company_id })
+          .from(applications)
+          .where(eq(applications.id, item.app_id))
+          .limit(1)
+        if (appRow[0]?.company_id) {
+          await db.update(companies)
+            .set({ speculative_last_sent_at: now })
+            .where(eq(companies.id, appRow[0].company_id))
+        }
+      }
+
       await db.insert(logs).values({
         event_type: 'email_send', source: 'gmail', status: 'success',
-        message: `Sent to ${item.apply_email} for ${item.job_title} at ${item.job_company}`,
+        message: `Sent to ${item.apply_email} for ${logTarget}`,
       })
 
       sent++
