@@ -1,6 +1,6 @@
 import postgres from 'postgres'
 import { drizzle } from 'drizzle-orm/postgres-js'
-import * as schema from './lib/db/schema'
+import * as schema from '../lib/db/schema'
 import { eq, sql } from 'drizzle-orm'
 
 const rawUrl = process.env.DATABASE_URL ?? ''
