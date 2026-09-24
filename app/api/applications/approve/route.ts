@@ -71,7 +71,9 @@ export async function POST(req: NextRequest) {
     if (cover_letter !== undefined) updates.cover_letter = cover_letter
     if (email_body !== undefined) updates.email_body = email_body
     await db.update(applications).set(updates).where(eq(applications.id, applicationId))
-    await db.update(jobs).set({ status: 'applied' }).where(eq(jobs.id, app.job_id!))
+    if (app.job_id) {
+      await db.update(jobs).set({ status: 'applied' }).where(eq(jobs.id, app.job_id))
+    }
     return NextResponse.json({ ok: true, appliedViaAts: true })
   }
 

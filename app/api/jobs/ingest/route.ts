@@ -118,6 +118,11 @@ type JobRow = {
   salary_min?: number | null; salary_max?: number | null; salary_currency?: string
 }
 
+/** Strip "CompanyName: " prefix that some aggregators include in titles. */
+function normalizeJobTitle(title: string): string {
+  return title.replace(/^[^:]+:\s*/, '').trim()
+}
+
 async function upsertJobs(
   jobList: JobRow[],
   companyId: string | null,
@@ -125,11 +130,23 @@ async function upsertJobs(
 ): Promise<{ inserted: number; skipped: number }> {
   if (!jobList.length) return { inserted: 0, skipped: 0 }
 
+  // Deduplicate within this batch by (company_name, normalized_title)
+  // — catches the same job appearing in multiple WWR categories
+  const seenKeys = new Set<string>()
+  const dedupedList: JobRow[] = []
+  for (const j of jobList) {
+    const key = `${j.company_name.toLowerCase().trim()}::${normalizeJobTitle(j.title).toLowerCase()}`
+    if (!seenKeys.has(key)) {
+      seenKeys.add(key)
+      dedupedList.push({ ...j, title: normalizeJobTitle(j.title) })
+    }
+  }
+
   let inserted = 0
   let skipped  = 0
 
-  for (let i = 0; i < jobList.length; i += 50) {
-    const batch = jobList.slice(i, i + 50).map(j => {
+  for (let i = 0; i < dedupedList.length; i += 50) {
+    const batch = dedupedList.slice(i, i + 50).map(j => {
       // Resolve company_id: use explicit id (ATS), or fall back to name lookup (aggregate)
       const resolvedCompanyId = companyId ?? companyByName.get(j.company_name.toLowerCase().trim()) ?? null
 

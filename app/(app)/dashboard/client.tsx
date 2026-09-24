@@ -29,6 +29,29 @@ function getCanonicalApplyUrl(job: Job): string | null {
   return job.apply_url
 }
 
+/** Strip "CompanyName: " prefix from titles (WWR sometimes includes it). */
+function normalizeTitle(title: string): string {
+  return title.replace(/^[^:]+:\s*/, '').toLowerCase().trim()
+}
+
+/** Keep one card per (company, normalized-title): prefer resolved direct URL, then higher score. */
+function deduplicateJobs(jobList: Job[]): Job[] {
+  const seen = new Map<string, Job>()
+  for (const job of jobList) {
+    const key = `${job.company_name.toLowerCase()}::${normalizeTitle(job.title)}`
+    const prev = seen.get(key)
+    if (!prev) { seen.set(key, job); continue }
+    const prevUrl = getCanonicalApplyUrl(prev)
+    const newUrl  = getCanonicalApplyUrl(job)
+    if (newUrl && !prevUrl) { seen.set(key, job); continue }
+    if (prevUrl && !newUrl) continue
+    const prevScore = prev.job_scores?.[0]?.fit_score ?? 0
+    const newScore  = job.job_scores?.[0]?.fit_score ?? 0
+    if (newScore > prevScore) seen.set(key, job)
+  }
+  return [...seen.values()]
+}
+
 function ScoreBadge({ score }: { score: number }) {
   const variant = score >= 80 ? 'success' : score >= 65 ? 'warning' : 'danger'
   return <Badge variant={variant}>{score}</Badge>
@@ -56,39 +79,56 @@ function JobCard({ job }: { job: Job }) {
 
   async function draft() {
     setDrafting(true)
-    const res = await fetch('/api/applications/draft', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ jobId: job.id }),
-    })
-    const data = await res.json()
-    if (data.draft) {
-      setCoverLetter(data.draft.cover_letter)
-      setEmailBody(data.draft.email_body)
-      setApplyEmail(data.draft.apply_email ?? '')
+    setMsg('')
+    try {
+      const res = await fetch('/api/applications/draft', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jobId: job.id }),
+      })
+      const data = await res.json()
+      if (data.draft) {
+        setCoverLetter(data.draft.cover_letter)
+        setEmailBody(data.draft.email_body)
+        setApplyEmail(data.draft.apply_email ?? '')
+      } else {
+        setMsg(data.error ?? 'Draft failed')
+      }
+      router.refresh()
+    } catch (err) {
+      setMsg((err as Error).message ?? 'Draft failed')
+    } finally {
+      setDrafting(false)
     }
-    setDrafting(false)
-    router.refresh()
   }
 
   async function approve() {
     setApproving(true)
-    const canonicalUrl = getCanonicalApplyUrl(job)
-    const isATS = !applyEmail && !!canonicalUrl
-    const res = await fetch('/api/applications/approve', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        applicationId: app?.id,
-        cover_letter: coverLetter,
-        email_body: emailBody,
-        apply_email: applyEmail || null,
-        apply_via_ats: isATS,
-      }),
-    })
-    const data = await res.json()
-    if (data.ok) setMsg(isATS ? 'Marked as applied (ATS)' : `Scheduled for ${new Date(data.scheduledAt).toLocaleTimeString()}`)
-    else setMsg(data.error ?? 'Error')
-    setApproving(false)
-    router.refresh()
+    setMsg('')
+    try {
+      const canonicalUrl = getCanonicalApplyUrl(job)
+      const isATS = !applyEmail && !!canonicalUrl
+      const res = await fetch('/api/applications/approve', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          applicationId: app?.id,
+          cover_letter: coverLetter,
+          email_body: emailBody,
+          apply_email: applyEmail || null,
+          apply_via_ats: isATS,
+        }),
+      })
+      const data = await res.json()
+      if (data.ok) {
+        setMsg(isATS ? 'Marked as applied (ATS)' : `Scheduled for ${new Date(data.scheduledAt).toLocaleTimeString()}`)
+        router.refresh()
+      } else {
+        setMsg(data.error ?? 'Error')
+      }
+    } catch (err) {
+      setMsg((err as Error).message ?? 'Error')
+    } finally {
+      setApproving(false)
+    }
   }
 
   function copyText(text: string, label: string) {
@@ -100,9 +140,12 @@ function JobCard({ job }: { job: Job }) {
 
   async function skip() {
     setSkipping(true)
-    await fetch(`/api/jobs/${job.id}/skip`, { method: 'POST' })
-    setSkipping(false)
-    router.refresh()
+    try {
+      await fetch(`/api/jobs/${job.id}/skip`, { method: 'POST' })
+      router.refresh()
+    } finally {
+      setSkipping(false)
+    }
   }
 
   async function blacklist() {
@@ -112,7 +155,6 @@ function JobCard({ job }: { job: Job }) {
 
   const canonicalUrl = getCanonicalApplyUrl(job)
   const hasATS = !!canonicalUrl && !app?.apply_email
-  const noDirectApply = AGGREGATOR_SOURCES.includes(job.source) && !job.direct_apply_url
   const isCanary = !!job.ai_canary
 
   return (
@@ -133,7 +175,7 @@ function JobCard({ job }: { job: Job }) {
               {job.remote_eligible && <Badge variant="info" className="text-xs">Remote</Badge>}
               {isCanary && <Badge variant="danger" className="text-xs">⚠ canary</Badge>}
             </div>
-            <h3 className="font-semibold text-sm mt-1.5">{job.title}</h3>
+            <h3 className="font-semibold text-sm mt-1.5">{normalizeTitle(job.title) || job.title}</h3>
             <p className="text-xs text-zinc-500">{job.company_name} · {job.location}</p>
             {(job.salary_min || job.salary_max) && (
               <p className="text-xs text-zinc-400 mt-0.5">{formatSalary(job.salary_min, job.salary_max, job.salary_currency)}</p>
@@ -197,9 +239,6 @@ function JobCard({ job }: { job: Job }) {
                       Open ATS <ExternalLink size={10} />
                     </a>
                   )}
-                  {noDirectApply && (
-                    <span className="text-xs text-zinc-400 whitespace-nowrap">No direct apply path</span>
-                  )}
                   {hasATS && coverLetter && (
                     <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => copyText(coverLetter, 'Cover letter')}>
                       <Copy size={10} /> Copy cover letter
@@ -237,7 +276,7 @@ function JobCard({ job }: { job: Job }) {
 
           {/* Action buttons */}
           <div className="flex items-center gap-2 pt-1">
-            {app && app.status !== 'approved' && app.status !== 'sent' && (
+            {app && app.status !== 'approved' && app.status !== 'sent' && app.status !== 'applied_via_ats' && (
               <Button onClick={approve} disabled={approving} size="sm" variant="success">
                 {approving ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
                 {hasATS && !applyEmail ? 'Mark Applied (ATS)' : 'Approve & Queue'}
@@ -258,11 +297,18 @@ function JobCard({ job }: { job: Job }) {
 }
 
 export function DashboardClient({ jobs, counts }: { jobs: Job[]; counts: Record<string, number> }) {
+  // Bug 4: hide aggregator jobs with no resolved direct apply URL
+  const withApply = jobs.filter(job =>
+    !AGGREGATOR_SOURCES.includes(job.source) || !!job.direct_apply_url
+  )
+  // Bug 2: deduplicate by (company, normalized-title)
+  const visibleJobs = deduplicateJobs(withApply)
+
   return (
     <div className="max-w-3xl mx-auto py-8 px-6 space-y-6">
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-bold">Dashboard</h1>
-        <div className="text-xs text-zinc-400">{jobs.length} in queue</div>
+        <div className="text-xs text-zinc-400">{visibleJobs.length} in queue</div>
       </div>
 
       {/* Pipeline summary */}
@@ -281,14 +327,14 @@ export function DashboardClient({ jobs, counts }: { jobs: Job[]; counts: Record<
       </div>
 
       {/* Job cards */}
-      {jobs.length === 0 ? (
+      {visibleJobs.length === 0 ? (
         <div className="text-center py-16 text-zinc-400">
           <p className="text-sm">No jobs in queue.</p>
           <p className="text-xs mt-1">Run an ingest to find new opportunities.</p>
         </div>
       ) : (
         <div className="space-y-3">
-          {jobs
+          {visibleJobs
             .sort((a, b) => (b.job_scores?.[0]?.fit_score ?? 0) - (a.job_scores?.[0]?.fit_score ?? 0))
             .map(job => <JobCard key={job.id} job={job} />)}
         </div>
