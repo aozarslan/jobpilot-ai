@@ -1,6 +1,6 @@
 import { db } from '@/lib/db'
-import { applications, companies, jobs, profile, logs } from '@/lib/db/schema'
-import { eq, and, inArray, ne } from 'drizzle-orm'
+import { applications, companies, jobs, job_scores, profile, logs } from '@/lib/db/schema'
+import { eq, and, inArray, ne, gt } from 'drizzle-orm'
 import { NextRequest, NextResponse } from 'next/server'
 import { draftApplication, CanaryLeakError } from '@/lib/claude/draft'
 import { detectAndStripCanary } from '@/lib/jobs/canary'
@@ -33,10 +33,31 @@ export async function POST(req: NextRequest) {
     .where(inArray(applications.status, ['draft', 'review_manually', 'sent', 'applied', 'replied']))
   for (const a of existingApps) draftedCompanies.add(a.company_name.toLowerCase())
 
+  // Fetch scores for all requested jobs; filter out null/0 scores and sort best-first
+  // so that same-company dedup always keeps the highest-scoring job
+  const scoreRows = await db
+    .select({ id: job_scores.job_id, fit_score: job_scores.fit_score })
+    .from(job_scores)
+    .where(inArray(job_scores.job_id, jobIds))
+
+  const scoreMap = new Map(scoreRows.map(r => [r.id, r.fit_score ?? 0]))
+
   const results = []
+
+  // Report no-score jobs immediately
+  const noScoreIds = jobIds.filter(id => !scoreMap.has(id) || (scoreMap.get(id) ?? 0) === 0)
+  for (const id of noScoreIds) {
+    results.push({ jobId: id, skipped: 'no_score' })
+  }
+
+  // Process scored jobs sorted best-first so dedup always retains the highest score
+  const sortedJobIds = jobIds
+    .filter(id => (scoreMap.get(id) ?? 0) > 0)
+    .sort((a, b) => (scoreMap.get(b) ?? 0) - (scoreMap.get(a) ?? 0))
+
   let totalTokens = 0
 
-  for (const jobId of jobIds) {
+  for (const jobId of sortedJobIds) {
     const existing = await db.select({ id: applications.id }).from(applications).where(eq(applications.job_id, jobId)).limit(1)
     if (existing[0]) {
       results.push({ jobId, skipped: 'already_drafted', applicationId: existing[0].id })
@@ -65,18 +86,29 @@ export async function POST(req: NextRequest) {
     const trMatches = (job.description?.match(trPattern) ?? []).length
     const cvVariant = companyIsTurkish || trMatches > 15 ? 'tr' : 'global'
 
-    // Pre-detect canary so we can pass the snippet to draftApplication
+    // Pre-detect canary in this job's description
     const canaryCheck = detectAndStripCanary(job.description ?? '')
     if (canaryCheck.hasCanary) {
       await db.update(jobs).set({ ai_canary: true, canary_snippet: canaryCheck.snippet }).where(eq(jobs.id, jobId))
     }
+
+    // Company-level canary: if ANY other job at this company has a canary, flag for manual review
+    const companyCanary = !canaryCheck.hasCanary
+      ? await db
+          .select({ snippet: jobs.canary_snippet })
+          .from(jobs)
+          .where(and(eq(jobs.company_name, job.company_name), eq(jobs.ai_canary, true)))
+          .limit(1)
+      : []
+    const effectiveSnippet = canaryCheck.snippet ?? companyCanary[0]?.snippet ?? null
+    const needsManualReview = canaryCheck.hasCanary || companyCanary.length > 0
 
     try {
       const draft = await draftApplication(profileText, {
         ...job,
         location: job.location ?? '',
         description: job.description ?? '',
-      }, canaryCheck.snippet)
+      }, effectiveSnippet)
       totalTokens += draft.tokens_used
 
       const inserted = await db.insert(applications).values({
@@ -87,13 +119,13 @@ export async function POST(req: NextRequest) {
         cv_variant: cvVariant,
         apply_email: careerEmail,
         apply_email_source: careerEmail ? 'careers_page' : null,
-        // Canary jobs need manual review before sending; never auto-queue them
-        status: canaryCheck.hasCanary ? 'review_manually' : 'draft',
+        // Canary (direct or company-level) → manual review before sending
+        status: needsManualReview ? 'review_manually' : 'draft',
       }).returning({ id: applications.id })
 
       await db.insert(logs).values({
         event_type: 'draft', source: 'claude', status: 'success',
-        message: `Drafted for ${job.title} at ${job.company_name}${canaryCheck.hasCanary ? ' [CANARY FLAGGED]' : ''}`,
+        message: `Drafted for ${job.title} at ${job.company_name}${needsManualReview ? ' [CANARY FLAGGED]' : ''}`,
         tokens_used: draft.tokens_used,
       })
 
@@ -109,8 +141,8 @@ export async function POST(req: NextRequest) {
         email_body: draft.email_body,
         cv_highlights: draft.cv_highlights,
         tokens: draft.tokens_used,
-        ai_canary: canaryCheck.hasCanary,
-        canary_snippet: canaryCheck.snippet,
+        ai_canary: needsManualReview,
+        canary_snippet: effectiveSnippet,
       })
     } catch (err) {
       if (err instanceof CanaryLeakError) {

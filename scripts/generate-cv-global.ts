@@ -57,7 +57,7 @@ const PROFILE = {
       location: 'Remote',
       bullets: [
         'Developed data science solutions for logistics companies using Python.',
-        'Implemented ML models (XGBoost, etc.) for order prediction, churn analysis and anomaly detection.',
+        'Implemented ML models (XGBoost) for order prediction, churn analysis and anomaly detection.',
         'Collaborated with clients to understand business needs and deliver tailored solutions.',
         'Performed data preprocessing, feature engineering and model evaluation.',
       ],
@@ -80,7 +80,7 @@ const PROFILE = {
       period: 'Jun 2022 – Dec 2022',
       location: 'Istanbul, Türkiye',
       bullets: [
-        'Built backend APIs for a virtual-store product during initial development; gained startup and agile experience.',
+        'Built backend functionality and APIs for a virtual-store product during its initial development phase.',
       ],
     },
     {
@@ -121,17 +121,17 @@ const PROFILE = {
     },
   ],
   education: [
-    { degree: 'M.Sc. Artificial Intelligence',  institution: 'Bahçeşehir University', period: '2026 – Present', note: 'Machine Learning, Deep Learning, NLP, Data Science, Computer Vision' },
-    { degree: 'B.Sc. Software Engineering',      institution: 'Bahçeşehir University', period: '2022 – 2026',   note: null },
+    { degree: 'B.Sc. Software Engineering',    institution: 'Bahçeşehir University', period: 'Graduated 2026' },
+    { degree: 'M.Sc. Artificial Intelligence', institution: 'Bahçeşehir University', period: '2026 – Present' },
   ],
-  languages: 'English (Professional), Spanish (Intermediate), French (Beginner), Turkish (Native)',
+  languages: 'English (Professional Working Proficiency), Spanish (Intermediate), French (Beginner)',
   certifications: 'YEA Executive Certifications (Young Executive Academy, 2022)',
 }
 
 // ── PDF generation ────────────────────────────────────────────────────────────
 function generatePdf(): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const MARGIN = 42
+    const MARGIN = 36
     const doc = new PDFDocument({ margin: MARGIN, size: 'A4', info: { Author: 'Ali Özarslan', Title: 'CV' } })
     doc.registerFont('Regular', FONT_REGULAR)
     doc.registerFont('Bold',    FONT_BOLD)
@@ -147,79 +147,77 @@ function generatePdf(): Promise<Buffer> {
     const LINE = '#cccccc'
 
     function sectionHeader(title: string) {
-      doc.moveDown(0.4)
-      doc.fontSize(9.5).fillColor(DARK).font('Bold').text(title.toUpperCase())
+      doc.moveDown(0.3)
+      doc.fontSize(9).fillColor(DARK).font('Bold').text(title.toUpperCase())
       doc.moveTo(MARGIN, doc.y).lineTo(MARGIN + W, doc.y).lineWidth(0.5).strokeColor(LINE).stroke()
-      doc.moveDown(0.25)
+      doc.moveDown(0.15)
     }
 
     // ── Header ──
-    doc.fontSize(18).fillColor(DARK).font('Bold').text(PROFILE.name, { align: 'left' })
-    doc.fontSize(10.5).fillColor(GRAY).font('Regular').text(PROFILE.title)
-    doc.moveDown(0.2)
+    doc.fontSize(17).fillColor(DARK).font('Bold').text(PROFILE.name, { align: 'left' })
+    doc.fontSize(10).fillColor(GRAY).font('Regular').text(PROFILE.title)
+    doc.moveDown(0.15)
     doc.fontSize(8.5).fillColor(GRAY).text(
       `${PROFILE.email}  ·  ${PROFILE.phone}  ·  ${PROFILE.location}`,
     )
     doc.fontSize(8.5).text(
       `${PROFILE.linkedin}  ·  ${PROFILE.github}`,
     )
-    doc.moveDown(0.2)
+    doc.moveDown(0.15)
 
     // ── Summary ──
     sectionHeader('Summary')
-    doc.fontSize(9).fillColor(DARK).font('Regular').text(PROFILE.summary, { lineGap: 1.5 })
+    doc.fontSize(8.5).fillColor(DARK).font('Regular').text(PROFILE.summary, { lineGap: 1 })
 
     // ── Skills ──
     sectionHeader('Skills')
     for (const [cat, val] of Object.entries(PROFILE.skills)) {
-      doc.fontSize(9).fillColor(DARK)
+      doc.fontSize(8.5).fillColor(DARK)
       doc.font('Bold').text(`${cat}: `, { continued: true })
-      doc.font('Regular').text(val, { lineGap: 0.5 })
+      doc.font('Regular').text(val, { lineGap: 0.3 })
     }
 
     // ── Experience ──
     sectionHeader('Experience')
     for (const exp of PROFILE.experience) {
-      doc.fontSize(9.5).font('Bold').fillColor(DARK)
+      doc.fontSize(9).font('Bold').fillColor(DARK)
         .text(`${exp.role}  —  ${exp.company}`, { continued: false })
       doc.fontSize(8.5).font('Regular').fillColor(GRAY)
-        .text(`${exp.period}  ·  ${exp.location}`, { lineGap: 0.5 })
+        .text(`${exp.period}  ·  ${exp.location}`, { lineGap: 0.3 })
       for (const b of exp.bullets) {
-        doc.fontSize(9).font('Regular').fillColor(DARK)
-          .text(`• ${b}`, { indent: 8, lineGap: 0.5 })
+        doc.fontSize(8.5).font('Regular').fillColor(DARK)
+          .text(`• ${b}`, { indent: 8, lineGap: 0.3 })
       }
-      doc.moveDown(0.3)
+      doc.moveDown(0.2)
     }
 
     // ── Projects ──
     sectionHeader('Projects')
     for (const p of PROFILE.projects) {
-      doc.fontSize(9.5).font('Bold').fillColor(DARK).text(p.name, { continued: true })
       if (p.url) {
+        doc.fontSize(9).font('Bold').fillColor(DARK).text(p.name, { continued: true })
         doc.font('Regular').fontSize(8.5).fillColor(GRAY).text(`  ${p.url}`)
       } else {
-        doc.text('')
+        doc.fontSize(9).font('Bold').fillColor(DARK).text(p.name)
       }
-      doc.fontSize(8.5).font('Regular').fillColor(GRAY).text(p.tech, { lineGap: 0.5 })
-      doc.fontSize(9).fillColor(DARK).text(`• ${p.description}`, { indent: 8, lineGap: 0.5 })
-      doc.moveDown(0.2)
+      doc.fontSize(8.5).font('Regular').fillColor(GRAY).text(p.tech, { lineGap: 0.3 })
+      doc.fontSize(8.5).fillColor(DARK).text(`• ${p.description}`, { indent: 8, lineGap: 0.3 })
+      doc.moveDown(0.15)
     }
 
     // ── Education ──
     sectionHeader('Education')
     for (const e of PROFILE.education) {
-      doc.fontSize(9.5).font('Bold').fillColor(DARK).text(e.degree)
+      doc.fontSize(9).font('Bold').fillColor(DARK).text(e.degree)
       doc.fontSize(8.5).font('Regular').fillColor(GRAY).text(`${e.institution}  ·  ${e.period}`)
-      if (e.note) doc.fontSize(8.5).fillColor(GRAY).text(e.note, { lineGap: 0.5 })
-      doc.moveDown(0.2)
+      doc.moveDown(0.1)
     }
 
     // ── Languages & Certifications ──
-    sectionHeader('Languages')
-    doc.fontSize(9).font('Regular').fillColor(DARK).text(PROFILE.languages)
-
-    sectionHeader('Certifications & Leadership')
-    doc.fontSize(9).font('Regular').fillColor(DARK).text(PROFILE.certifications)
+    sectionHeader('Languages & Certifications')
+    doc.fontSize(8.5).font('Regular').fillColor(DARK).text(PROFILE.languages)
+    doc.moveDown(0.1)
+    doc.fontSize(8.5).font('Regular').fillColor(DARK).text(PROFILE.certifications)
 
     doc.end()
   })

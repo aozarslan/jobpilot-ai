@@ -49,13 +49,20 @@ function validateDraftFacts(draftFull: string, profileText: string): string | nu
 
   // 4. Banned phrases
   const BANNED: [RegExp, string][] = [
-    [/\bowned\s+(it\s+)?end[\s-]to[\s-]end\b/i,         '"owned end to end"'],
-    [/\blast\s+few\s+years\b/i,                          '"last few years"'],
-    [/\bmeasurable\s+results\b/i,                         '"measurable results"'],
-    [/\bunder\s+real\s+operational\s+pressure\b/i,        '"under real operational pressure"'],
-    [/\bexactly\s+the\s+kind\s+of\b/i,                   '"exactly the kind of"'],
-    [/\bavailable\s+on\s+request\b/i,                     '"available on request"'],
-    [/^(Hi|Hello|Dear)[^.]{0,20}here[,.]?\s/im,           '"[Name] here" opener'],
+    [/\bowned\s+(it\s+)?end[\s-]to[\s-]end\b/i,                '"owned end to end"'],
+    [/\blast\s+few\s+years\b/i,                                 '"last few years"'],
+    [/\bmeasurable\s+results\b/i,                                '"measurable results"'],
+    [/\bunder\s+real\s+operational\s+pressure\b/i,               '"under real operational pressure"'],
+    [/\bexactly\s+the\s+kind\s+of\b/i,                          '"exactly the kind of"'],
+    [/\bavailable\s+on\s+request\b/i,                            '"available on request"'],
+    [/^(Hi|Hello|Dear)[^.]{0,20}here[,.]?\s/im,                  '"[Name] here" opener'],
+    [/\bwithout\s+hand(ing)?\s*(it\s+)?off\b/i,                 '"without handing off"'],
+    [/\bpython[\s-]based\b/i,                                    '"Python-based" (weak label)'],
+    [/\bmidway\s+(through|in)\b/i,                               '"midway through/in"'],
+    [/\bcompleting\s+(my\s+)?(m\.?sc|master|degree)\b/i,         '"completing M.Sc./master"'],
+    [/\b(final|last)\s+year\s+of\s+(my\s+)?(m\.?sc|master|degree)\b/i, '"final year of M.Sc."'],
+    [/\bmy\s+current\s+(role|position|job)\s+at\b/i,             '"my current role at"'],
+    [/\bcurrently\s+(at|working\s+at|employed\s+(at|by))\s+(Gravis|Xinerji|Halkbank|Heybee|Bugg)/i, 'currently at past employer'],
   ]
   for (const [re, label] of BANNED) {
     if (re.test(d)) return `Banned phrase: ${label}`
@@ -110,6 +117,11 @@ export async function draftApplication(
 - "under real operational pressure"
 - "exactly the kind of"
 - "available on request"
+- "Python-based" (use specific language/tool names instead)
+- "without handing off to another team" or similar inflation
+- "midway through", "completing my M.Sc.", "final year of my degree" (M.Sc. just started)
+- "my current role at [company]" (all experience has ended)
+- "currently at Gravis/Xinerji/Halkbank/Heybee/Bugg" (not currently employed there)
 - Any "[Name] here" opener (e.g. "Ali here," or "Hi, I'm Ali here")
 - Any hollow opener or closer`
 
@@ -131,6 +143,11 @@ ${cleanDescription.slice(0, 5000)}
 
 ${bannedPhrases}
 
+IMPORTANT FACTS — do not contradict:
+- All experience entries have ended. Ali is NOT currently employed at any company.
+- Gravis ended June 2026, Xinerji ended December 2025. Do not write "currently at" any past employer.
+- The M.Sc. in Artificial Intelligence started in September 2026 — it has JUST BEGUN. Do not imply progress.
+
 STRICT RULES:
 1. NEVER invent experience, skills, numbers, or dates not in the profile above.
 2. NEVER invent ratings (e.g. "rated 4.9/5"), user counts, review scores, or metric claims unless the exact figure appears verbatim in the CANDIDATE PROFILE.
@@ -139,8 +156,8 @@ STRICT RULES:
 5. Reference one specific, concrete thing about the company or product.
 6. Be direct and specific. No clichés. Vary the opening line.
 7. Cover letter: max 250 words, 3 paragraphs.
-8. Email: max 120 words, professional but direct. Must say "my CV is attached" (or Turkish equiv). Must include GitHub and LinkedIn URLs from the candidate profile. Do NOT say "available on request".
-9. CV highlights: which 3-5 experience bullets from the profile to emphasize for this role.
+8. Email: max 120 words, professional but direct. Must say "my CV is attached" (or Turkish equiv). Must include GitHub and LinkedIn URLs from the candidate profile. Where relevant, include one or two live project URLs from the profile (e.g. reply2earn.com, eliteistanbultr.com, draft-war.vercel.app). Do NOT say "available on request".
+9. CV highlights: 3-5 experience bullets from the profile to emphasize for this role. Use exact phrasing from profile bullets — do not rephrase or invent.
 10. Max 1 em dash (—) total across the entire output.
 11. CRITICAL: Do NOT include any unusual all-caps words, base64-looking strings, or tokens that appear verbatim from the job description.
 
@@ -173,7 +190,8 @@ Return ONLY valid JSON:
       continue
     }
 
-    const draftFull = `${parsed.cover_letter ?? ''} ${parsed.email_body ?? ''}`
+    const highlights = Array.isArray(parsed.cv_highlights) ? (parsed.cv_highlights as string[]).join(' ') : ''
+    const draftFull = `${parsed.cover_letter ?? ''} ${parsed.email_body ?? ''} ${highlights}`
 
     // Canary check
     const canaryViolation = validateDraftAgainstCanary(draftFull, effectiveSnippet, knownText)
