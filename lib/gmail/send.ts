@@ -1,5 +1,5 @@
 import { google } from 'googleapis'
-import { getAuthenticatedClient } from './auth'
+import type { OAuth2Client } from './tokens'
 import { db } from '@/lib/db'
 import { cv_versions } from '@/lib/db/schema'
 import { eq, desc } from 'drizzle-orm'
@@ -10,9 +10,7 @@ interface SendEmailOptions {
   to: string
   subject: string
   body: string
-  accessToken: string
-  refreshToken: string
-  tokenExpiry: Date | null
+  auth: OAuth2Client
   cvVariant?: 'tr' | 'global'
 }
 
@@ -30,7 +28,6 @@ async function loadCvPdf(variant: 'tr' | 'global'): Promise<{ data: Buffer; file
     return { data: rows[0].pdf_data as Buffer, filename: rows[0].filename }
   }
 
-  // Filesystem fallback (used before cv_versions are populated)
   const fallbackPath = path.join(process.cwd(), 'cv', 'Ali_Ozarslan_CV_.pdf')
   if (fs.existsSync(fallbackPath)) {
     return { data: fs.readFileSync(fallbackPath), filename: 'Ali_Ozarslan_CV.pdf' }
@@ -40,8 +37,7 @@ async function loadCvPdf(variant: 'tr' | 'global'): Promise<{ data: Buffer; file
 }
 
 export async function sendEmail(opts: SendEmailOptions): Promise<{ threadId: string; messageId: string }> {
-  const auth = await getAuthenticatedClient(opts.accessToken, opts.refreshToken, opts.tokenExpiry)
-  const gmail = google.gmail({ version: 'v1', auth })
+  const gmail = google.gmail({ version: 'v1', auth: opts.auth })
 
   const variant = opts.cvVariant ?? 'global'
   const { data: cvBuffer, filename: cvFilename } = await loadCvPdf(variant)

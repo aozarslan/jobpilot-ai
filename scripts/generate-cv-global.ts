@@ -27,7 +27,7 @@ const PROFILE = {
   linkedin: 'linkedin.com/in/ali-ozarslan',
   github: 'github.com/aozarslan',
   summary:
-    'Full-stack engineer building AI-powered products (TypeScript/Next.js + Python). Background in backend systems, ML/NLP, and database engineering. BSc Software Engineering, currently completing MSc Artificial Intelligence at Bahçeşehir University.',
+    'Full-stack engineer building AI-powered products with TypeScript/Next.js and Python. Production experience across Laravel/AWS platforms, ML models for logistics clients, and database administration in banking. B.Sc. in Software Engineering from Bahçeşehir University; currently pursuing an M.Sc. in Artificial Intelligence.',
   skills: {
     Languages:       'TypeScript, Python, JavaScript, SQL, PHP, C#',
     Backend:         'Node.js, Laravel, ASP.NET Core, REST APIs',

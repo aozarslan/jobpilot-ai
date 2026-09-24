@@ -5,8 +5,9 @@
 import postgres from 'postgres'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import * as schema from '../lib/db/schema'
-import { eq, isNotNull } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import { pollReplies } from '../lib/gmail/poll'
+import { getOAuthClient } from '../lib/gmail/auth'
 
 const rawUrl = process.env.DATABASE_URL ?? ''
 const publicUrl = rawUrl
@@ -41,12 +42,15 @@ async function main() {
 
   if (!apps.length) { await client.end(); process.exit(0) }
 
-  const results = await pollReplies(
-    apps.map(a => a.gmail_thread_id!),
-    prefs.gmail_access_token!,
-    prefs.gmail_refresh_token!,
-    prefs.gmail_token_expiry ? new Date(prefs.gmail_token_expiry) : null
-  )
+  // Build auth client directly (script doesn't go through the token refresh middleware)
+  const auth = getOAuthClient()
+  auth.setCredentials({
+    access_token:  prefs.gmail_access_token!,
+    refresh_token: prefs.gmail_refresh_token!,
+    expiry_date:   prefs.gmail_token_expiry ? new Date(prefs.gmail_token_expiry).getTime() : undefined,
+  })
+
+  const results = await pollReplies(apps.map(a => a.gmail_thread_id!), auth)
 
   let updated = 0
   for (const app of apps) {
