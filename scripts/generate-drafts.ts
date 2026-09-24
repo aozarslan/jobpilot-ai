@@ -21,12 +21,10 @@ const db = drizzle(client, { schema })
 
 const { jobs, job_scores, applications, profile: profileTable } = schema
 
-// Top 3 queued jobs from 3 different companies (after same-company dedup)
-// Sticker Mule SW eng (78, canary=false), Wonderdog (78), Cohere Agentic Platform (72)
+// 2026-09-24: Sticker Mule canary job + Wonderdog (Cohere removed — geo-restricted West Coast)
 const TOP_JOB_IDS = [
-  'eb2ef6be-8a77-4ae1-bf59-cdc7da3315e6',  // Sticker Mule: Software engineer (78, clean)
-  '17ba8cda-0176-4d5d-ad94-98a4e3e63823',  // Wonderdog: Full-Stack Product Engineer (78)
-  'ed2b1286-8f69-4420-be3b-981b8b2ae9be',  // Cohere: Forward Deployed Engineer, Agentic Platform (72)
+  'ddc48ba9-6ba9-4ea4-be2d-a2cf5df4973a',  // Sticker Mule: AI agent engineer (canary="mention the word") → review_manually
+  '17ba8cda-0176-4d5d-ad94-98a4e3e63823',  // Wonderdog: Full-Stack Product Engineer (78, clean) → draft
 ]
 
 async function main() {
