@@ -9,7 +9,7 @@
 import postgres from 'postgres'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import * as schema from '../lib/db/schema'
-import { eq, sql, inArray } from 'drizzle-orm'
+import { eq, sql, inArray, and } from 'drizzle-orm'
 import { hasGeoRestriction, classifyRemoteEligibility } from '../lib/jobs/classify'
 
 const rawUrl = process.env.DATABASE_URL ?? ''
@@ -18,7 +18,7 @@ const publicUrl = rawUrl
   .replace('@postgres.railway.internal', '@tokaido.proxy.rlwy.net:34299')
 const client = postgres(publicUrl, { max: 1, ssl: 'require' })
 const db = drizzle(client, { schema })
-const { jobs } = schema
+const { jobs, applications } = schema
 
 async function main() {
   // Load all queued jobs with description + location
@@ -60,12 +60,19 @@ async function main() {
     }
   }
 
-  // Apply skips
+  // Apply skips + auto-archive any unsent drafts for newly-ineligible jobs
   if (toSkip.length > 0) {
     await db.update(jobs)
       .set({ status: 'skipped', remote_eligible: false })
       .where(inArray(jobs.id, toSkip))
-    console.log(`\nSkipped ${toSkip.length} geo/location-restricted jobs`)
+    const archived = await db.update(applications)
+      .set({ status: 'archived' })
+      .where(and(
+        inArray(applications.job_id, toSkip),
+        inArray(applications.status as any, ['draft', 'review_manually']),
+      ))
+      .returning({ id: applications.id })
+    console.log(`\nSkipped ${toSkip.length} geo/location-restricted jobs, archived ${archived.length} draft(s)`)
   } else {
     console.log('\nNo geo-restricted jobs found in queue')
   }

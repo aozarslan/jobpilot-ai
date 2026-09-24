@@ -43,11 +43,10 @@ const PROFILE = {
       period: 'Jan 2025 – Jun 2026',
       location: 'Remote',
       bullets: [
-        'Developed and maintained a survey/task platform using Laravel, PHP, MySQL and AWS.',
+        'Developed and maintained a survey/task platform using Laravel, PHP, MySQL and AWS on Linux/Ubuntu.',
         'Implemented role-based authentication and user management (admin, user, reviewer, surveyor).',
         'Built features like GCoin reward system, "Watch Ads to Earn" and Premium Spin.',
         'Optimized database queries, server-side workflows, API endpoints and Blade templates.',
-        'Worked with Linux/Ubuntu and AWS for deployment and infrastructure management.',
       ],
     },
     {
@@ -57,9 +56,8 @@ const PROFILE = {
       location: 'Remote',
       bullets: [
         'Developed data science solutions for logistics companies using Python.',
-        'Implemented ML models (XGBoost) for order prediction, churn analysis and anomaly detection.',
+        'Implemented ML models (XGBoost) for order prediction, churn analysis and anomaly detection; performed data preprocessing, feature engineering and model evaluation.',
         'Collaborated with clients to understand business needs and deliver tailored solutions.',
-        'Performed data preprocessing, feature engineering and model evaluation.',
       ],
     },
     {
@@ -70,8 +68,7 @@ const PROFILE = {
       bullets: [
         'Worked with Oracle, PostgreSQL and MongoDB environments.',
         'Developed SQL scripts and automated database maintenance tasks.',
-        'Managed performance, backup, recovery and permission settings.',
-        'Supported system stability on Oracle Linux using PuTTY and internal tools.',
+        'Managed performance, backup, recovery and permission settings; supported system stability on Oracle Linux using PuTTY.',
       ],
     },
     {
@@ -109,7 +106,7 @@ const PROFILE = {
     },
     {
       name: 'ClipForge',
-      tech: 'Python, AI / Video Processing',
+      tech: 'AI / Video Processing • Content Automation',
       description: 'Analyzes long-form videos, identifies high-potential segments, generates short clips and captions.',
       url: null,
     },
@@ -131,7 +128,7 @@ const PROFILE = {
 // ── PDF generation ────────────────────────────────────────────────────────────
 function generatePdf(): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const MARGIN = 36
+    const MARGIN = 28
     const doc = new PDFDocument({ margin: MARGIN, size: 'A4', info: { Author: 'Ali Özarslan', Title: 'CV' } })
     doc.registerFont('Regular', FONT_REGULAR)
     doc.registerFont('Bold',    FONT_BOLD)
@@ -147,34 +144,34 @@ function generatePdf(): Promise<Buffer> {
     const LINE = '#cccccc'
 
     function sectionHeader(title: string) {
-      doc.moveDown(0.3)
-      doc.fontSize(9).fillColor(DARK).font('Bold').text(title.toUpperCase())
-      doc.moveTo(MARGIN, doc.y).lineTo(MARGIN + W, doc.y).lineWidth(0.5).strokeColor(LINE).stroke()
-      doc.moveDown(0.15)
+      doc.moveDown(0.25)
+      doc.fontSize(8.5).fillColor(DARK).font('Bold').text(title.toUpperCase())
+      doc.moveTo(MARGIN, doc.y).lineTo(MARGIN + W, doc.y).lineWidth(0.4).strokeColor(LINE).stroke()
+      doc.moveDown(0.1)
     }
 
     // ── Header ──
-    doc.fontSize(17).fillColor(DARK).font('Bold').text(PROFILE.name, { align: 'left' })
-    doc.fontSize(10).fillColor(GRAY).font('Regular').text(PROFILE.title)
-    doc.moveDown(0.15)
-    doc.fontSize(8.5).fillColor(GRAY).text(
+    doc.fontSize(16).fillColor(DARK).font('Bold').text(PROFILE.name, { align: 'left' })
+    doc.fontSize(9.5).fillColor(GRAY).font('Regular').text(PROFILE.title)
+    doc.moveDown(0.1)
+    doc.fontSize(8).fillColor(GRAY).text(
       `${PROFILE.email}  ·  ${PROFILE.phone}  ·  ${PROFILE.location}`,
     )
-    doc.fontSize(8.5).text(
+    doc.fontSize(8).text(
       `${PROFILE.linkedin}  ·  ${PROFILE.github}`,
     )
-    doc.moveDown(0.15)
+    doc.moveDown(0.1)
 
     // ── Summary ──
     sectionHeader('Summary')
-    doc.fontSize(8.5).fillColor(DARK).font('Regular').text(PROFILE.summary, { lineGap: 1 })
+    doc.fontSize(8.5).fillColor(DARK).font('Regular').text(PROFILE.summary, { lineGap: 0.5 })
 
     // ── Skills ──
     sectionHeader('Skills')
     for (const [cat, val] of Object.entries(PROFILE.skills)) {
       doc.fontSize(8.5).fillColor(DARK)
       doc.font('Bold').text(`${cat}: `, { continued: true })
-      doc.font('Regular').text(val, { lineGap: 0.3 })
+      doc.font('Regular').text(val, { lineGap: 0 })
     }
 
     // ── Experience ──
@@ -182,13 +179,13 @@ function generatePdf(): Promise<Buffer> {
     for (const exp of PROFILE.experience) {
       doc.fontSize(9).font('Bold').fillColor(DARK)
         .text(`${exp.role}  —  ${exp.company}`, { continued: false })
-      doc.fontSize(8.5).font('Regular').fillColor(GRAY)
-        .text(`${exp.period}  ·  ${exp.location}`, { lineGap: 0.3 })
+      doc.fontSize(8).font('Regular').fillColor(GRAY)
+        .text(`${exp.period}  ·  ${exp.location}`, { lineGap: 0 })
       for (const b of exp.bullets) {
         doc.fontSize(8.5).font('Regular').fillColor(DARK)
-          .text(`• ${b}`, { indent: 8, lineGap: 0.3 })
+          .text(`• ${b}`, { indent: 6, lineGap: 0 })
       }
-      doc.moveDown(0.2)
+      doc.moveDown(0.15)
     }
 
     // ── Projects ──
@@ -196,27 +193,27 @@ function generatePdf(): Promise<Buffer> {
     for (const p of PROFILE.projects) {
       if (p.url) {
         doc.fontSize(9).font('Bold').fillColor(DARK).text(p.name, { continued: true })
-        doc.font('Regular').fontSize(8.5).fillColor(GRAY).text(`  ${p.url}`)
+        doc.font('Regular').fontSize(8).fillColor(GRAY).text(`  ${p.url}`)
       } else {
         doc.fontSize(9).font('Bold').fillColor(DARK).text(p.name)
       }
-      doc.fontSize(8.5).font('Regular').fillColor(GRAY).text(p.tech, { lineGap: 0.3 })
-      doc.fontSize(8.5).fillColor(DARK).text(`• ${p.description}`, { indent: 8, lineGap: 0.3 })
-      doc.moveDown(0.15)
+      doc.fontSize(8).font('Regular').fillColor(GRAY).text(p.tech, { lineGap: 0 })
+      doc.fontSize(8.5).fillColor(DARK).text(`• ${p.description}`, { indent: 6, lineGap: 0 })
+      doc.moveDown(0.1)
     }
 
     // ── Education ──
     sectionHeader('Education')
     for (const e of PROFILE.education) {
       doc.fontSize(9).font('Bold').fillColor(DARK).text(e.degree)
-      doc.fontSize(8.5).font('Regular').fillColor(GRAY).text(`${e.institution}  ·  ${e.period}`)
-      doc.moveDown(0.1)
+      doc.fontSize(8).font('Regular').fillColor(GRAY).text(`${e.institution}  ·  ${e.period}`)
+      doc.moveDown(0.08)
     }
 
     // ── Languages & Certifications ──
     sectionHeader('Languages & Certifications')
     doc.fontSize(8.5).font('Regular').fillColor(DARK).text(PROFILE.languages)
-    doc.moveDown(0.1)
+    doc.moveDown(0.08)
     doc.fontSize(8.5).font('Regular').fillColor(DARK).text(PROFILE.certifications)
 
     doc.end()

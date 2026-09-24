@@ -17,7 +17,7 @@ export interface DraftResult {
  * Detect hallucinated metrics and banned phrases in the draft.
  * Returns a description of the violation, or null if clean.
  */
-function validateDraftFacts(draftFull: string, profileText: string): string | null {
+export function validateDraftFacts(draftFull: string, profileText: string): string | null {
   const d = draftFull
 
   // 1. Invented ratings (X/5, X stars) — only allowed if verbatim in profile
