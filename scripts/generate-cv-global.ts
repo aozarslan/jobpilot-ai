@@ -240,7 +240,11 @@ async function main() {
   console.log('Open the PDF to review — approve with: scripts/approve-cv-global.ts')
 
   // Store in DB (approved=false pending review)
-  const client = postgres(process.env.DATABASE_URL!, { max: 1 })
+  const rawDbUrl = process.env.DATABASE_URL!
+  const dbUrl = rawDbUrl
+    .replace('postgres.railway.internal:5432', 'tokaido.proxy.rlwy.net:34299')
+    .replace('@postgres.railway.internal', '@tokaido.proxy.rlwy.net:34299')
+  const client = postgres(dbUrl, { max: 1, ssl: 'require' })
   const db = drizzle(client)
 
   const existing = await db
