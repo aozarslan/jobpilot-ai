@@ -6,16 +6,18 @@ import {
   BarChart3,
   Settings,
   LogOut,
+  Building2,
 } from 'lucide-react'
 import { db } from '@/lib/db'
 import { preferences } from '@/lib/db/schema'
 
 const nav = [
-  { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { href: '/jobs',      label: 'Jobs',      icon: Briefcase },
-  { href: '/profile',   label: 'Profile',   icon: User },
-  { href: '/stats',     label: 'Stats',     icon: BarChart3 },
-  { href: '/settings',  label: 'Settings',  icon: Settings },
+  { href: '/dashboard',  label: 'Dashboard',  icon: LayoutDashboard },
+  { href: '/jobs',       label: 'Jobs',       icon: Briefcase },
+  { href: '/companies',  label: 'Companies',  icon: Building2 },
+  { href: '/profile',    label: 'Profile',    icon: User },
+  { href: '/stats',      label: 'Stats',      icon: BarChart3 },
+  { href: '/settings',   label: 'Settings',   icon: Settings },
 ]
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
