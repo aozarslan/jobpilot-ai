@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { scoreJob, AiDisabledError } from '@/lib/claude/score'
 import { passesPreFilter } from '@/lib/jobs/classify'
 import { buildProfileText } from '@/lib/claude/profile'
+import { archiveIneligibleApplications } from '@/lib/jobs/archive'
 
 // claude-haiku-4-5-20251001 pricing: $1.00/1M input, $5.00/1M output
 const INPUT_COST_PER_TOKEN  = 1.00 / 1_000_000
@@ -108,6 +109,7 @@ export async function POST(req: NextRequest) {
   let scored = 0
   let queued = 0
   let totalTokens = 0
+  const skippedJobIds: string[] = []
   const errors: Array<{ job_id: string; error: string }> = []
   const details: Array<{
     job_id: string; company: string; title: string; location: string | null
@@ -121,6 +123,7 @@ export async function POST(req: NextRequest) {
     try {
       if (blacklist.some(b => job.company_name.toLowerCase().includes(b.toLowerCase()))) {
         await db.update(jobs).set({ status: 'skipped' }).where(eq(jobs.id, job.id))
+        skippedJobIds.push(job.id)
         continue
       }
 
@@ -167,6 +170,7 @@ export async function POST(req: NextRequest) {
       const shouldQueue = result.fit_score >= 65 && result.eligible_from_turkey !== 'no'
       const newStatus   = shouldQueue ? 'queued' : 'skipped'
       await db.update(jobs).set({ status: newStatus }).where(eq(jobs.id, job.id))
+      if (!shouldQueue) skippedJobIds.push(job.id)
       if (shouldQueue) queued++
       scored++
 
@@ -194,6 +198,8 @@ export async function POST(req: NextRequest) {
       await db.update(jobs).set({ status: 'new' }).where(eq(jobs.id, job.id))
     }
   }
+
+  await archiveIneligibleApplications(db, skippedJobIds)
 
   // Rough split: ~85% input, ~15% output of totalTokens
   const estimatedCost = (totalTokens * 0.85 * INPUT_COST_PER_TOKEN + totalTokens * 0.15 * OUTPUT_COST_PER_TOKEN).toFixed(4)

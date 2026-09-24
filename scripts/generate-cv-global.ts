@@ -183,7 +183,10 @@ function generatePdf(): Promise<Buffer> {
         .text(`${exp.period}  ·  ${exp.location}`, { lineGap: 0 })
       for (const b of exp.bullets) {
         doc.fontSize(8.5).font('Regular').fillColor(DARK)
-          .text(`• ${b}`, { indent: 6, lineGap: 0 })
+        const bw = doc.widthOfString('• ')
+        const y0 = doc.y
+        doc.text('•', MARGIN, y0, { lineBreak: false })
+        doc.text(b, MARGIN + bw, y0, { width: W - bw, lineGap: 0 })
       }
       doc.moveDown(0.15)
     }
@@ -198,7 +201,11 @@ function generatePdf(): Promise<Buffer> {
         doc.fontSize(9).font('Bold').fillColor(DARK).text(p.name)
       }
       doc.fontSize(8).font('Regular').fillColor(GRAY).text(p.tech, { lineGap: 0 })
-      doc.fontSize(8.5).fillColor(DARK).text(`• ${p.description}`, { indent: 6, lineGap: 0 })
+      doc.fontSize(8.5).font('Regular').fillColor(DARK)
+      const pw = doc.widthOfString('• ')
+      const py0 = doc.y
+      doc.text('•', MARGIN, py0, { lineBreak: false })
+      doc.text(p.description, MARGIN + pw, py0, { width: W - pw, lineGap: 0 })
       doc.moveDown(0.1)
     }
 
