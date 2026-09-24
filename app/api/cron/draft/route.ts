@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { draftApplication, CanaryLeakError } from '@/lib/claude/draft'
 import { detectAndStripCanary } from '@/lib/jobs/canary'
 import { buildProfileText } from '@/lib/claude/profile'
+import { canonicalApplyUrl, AGGREGATOR_SOURCES } from '@/lib/jobs/resolve-apply'
 
 // POST /api/cron/draft — generate drafts for given job IDs (cron-secret required)
 // Body: { jobIds: string[] }
@@ -71,6 +72,14 @@ export async function POST(req: NextRequest) {
     if (!jobRows[0]) { results.push({ jobId, error: 'not_found' }); continue }
     const { job, is_turkish: companyIsTurkish } = jobRows[0]
 
+    // Aggregator jobs must have a resolved direct apply URL — never draft with an aggregator link
+    if (AGGREGATOR_SOURCES.includes(job.source) && !job.direct_apply_url) {
+      await db.update(jobs).set({ status: 'no_direct_apply' }).where(eq(jobs.id, jobId))
+      results.push({ jobId, skipped: 'no_direct_apply', company: job.company_name })
+      continue
+    }
+    const applyUrl = canonicalApplyUrl({ source: job.source, apply_url: job.apply_url, direct_apply_url: job.direct_apply_url })
+
     // One application per company: hold lower-scored jobs if company already has one
     const companyKey = job.company_name.toLowerCase()
     if (draftedCompanies.has(companyKey)) {
@@ -108,6 +117,7 @@ export async function POST(req: NextRequest) {
         ...job,
         location: job.location ?? '',
         description: job.description ?? '',
+        apply_url: applyUrl,
       }, effectiveSnippet)
       totalTokens += draft.tokens_used
 

@@ -15,6 +15,7 @@ import { fetchWorkableJobs } from '@/lib/ats/workable'
 import { fetchRecruiteeJobs } from '@/lib/ats/recruitee'
 import { fetchTeamtailorJobs } from '@/lib/ats/teamtailor'
 import { classifyRemoteEligibility } from '@/lib/jobs/classify'
+import { resolveAggregatorApplyUrls } from '@/lib/jobs/resolve-apply'
 
 // Can be triggered by cron (with CRON_SECRET) or by an authenticated user
 export async function POST(req: NextRequest) {
@@ -92,17 +93,21 @@ export async function POST(req: NextRequest) {
     }))
   }
 
+  // ── 3. Resolve direct apply URLs for all unresolved aggregator jobs ──────────
+  // Runs after every ingest so new jobs immediately get classified as resolved or no_direct_apply.
+  const { resolved: resolvedApply, noApply, geoSkipped } = await resolveAggregatorApplyUrls(db)
+
   const duration = Date.now() - startedAt
 
   await db.insert(logs).values({
     event_type:  'ingest',
     source:      'cron',
     status:      errors.length === 0 ? 'success' : 'warning',
-    message:     `Inserted ${totalInserted}, skipped ${totalSkipped}. ${errors.length} source errors.`,
-    metadata:    { totalInserted, totalSkipped, errors, durationMs: duration },
+    message:     `Inserted ${totalInserted}, skipped ${totalSkipped}. Direct apply resolved: ${resolvedApply}, no_direct_apply: ${noApply}, geo-locked: ${geoSkipped}. ${errors.length} source errors.`,
+    metadata:    { totalInserted, totalSkipped, resolvedApply, noApply, geoSkipped, errors, durationMs: duration },
   })
 
-  return NextResponse.json({ ok: true, inserted: totalInserted, skipped: totalSkipped, errors, durationMs: duration })
+  return NextResponse.json({ ok: true, inserted: totalInserted, skipped: totalSkipped, resolvedApply, noApply, geoSkipped, errors, durationMs: duration })
 }
 
 type JobRow = {

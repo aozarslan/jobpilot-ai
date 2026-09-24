@@ -43,6 +43,20 @@
       "when": 1758816000000,
       "tag": "0005_companies_full_cleanup",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1758902400000,
+      "tag": "0006_canary_and_first_seen",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1758988800000,
+      "tag": "0007_add_direct_apply",
+      "breakpoints": true
     }
   ]
 }

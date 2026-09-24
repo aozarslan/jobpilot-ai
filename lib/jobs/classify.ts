@@ -153,5 +153,11 @@ export function hasGeoRestriction(title: string, description: string): boolean {
   if (/\b(pst|pt|pacific time|est|et|eastern time|cst|ct|central time) overlap (is )?(required|mandatory|must)\b/.test(text)) return true
   if (/\boverlappin?g (hours?|time) with (pst|pt|pacific|est|eastern|cst|central)\b/.test(text)) return true
 
+  // Aggregator geo-lock signals
+  if (/\bgeo.?locked?\b/i.test(text)) return true
+  if (/\bcanada only\b|\bcanadian (residents?|citizens?|applicants?)\b/.test(text)) return true
+  if (/\bonly (hiring|accepting|considering) (candidates? )?(from|in|based in) (usa?|united states|canada|australia)\b/i.test(text)) return true
+  if (/\b(candidates?|applicants?) must be (based|located|resident) in (usa?|united states|canada|australia|uk)\b/i.test(text)) return true
+
   return false
 }

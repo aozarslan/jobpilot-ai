@@ -80,6 +80,8 @@ export const jobs = pgTable('jobs', {
   status:           text('status').default('new'),
   ai_canary:        boolean('ai_canary'),                     // null=unscanned, false=clean, true=has canary trap
   canary_snippet:   text('canary_snippet'),                   // matched phrase that triggered the flag
+  direct_apply_url: text('direct_apply_url'),                 // resolved direct ATS/company URL (aggregator jobs only)
+  direct_apply_source: text('direct_apply_source'),           // 'greenhouse' | 'lever' | 'ashby' | 'careers_page' | 'email' | …
 }, (table) => ({
   dedup_idx: uniqueIndex('jobs_dedup_idx').on(table.company_name, table.title, table.external_id),
 }))
