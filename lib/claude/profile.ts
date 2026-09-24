@@ -12,6 +12,8 @@ export function buildProfileText(p: any): string {
     `Title: ${p.title}`,
     `Location: ${p.location}`,
     `Summary: ${p.summary}`,
+    ...(p.linkedin_url ? [`LinkedIn: ${p.linkedin_url}`] : []),
+    ...(p.github_url   ? [`GitHub:   ${p.github_url}`]   : []),
     '',
     'SKILLS:',
     `Languages: ${p.skills?.languages?.join(', ')}`,

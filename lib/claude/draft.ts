@@ -11,6 +11,65 @@ export interface DraftResult {
   tokens_used: number
 }
 
+// ── Post-generation fact-check ────────────────────────────────────────────────
+
+/**
+ * Detect hallucinated metrics and banned phrases in the draft.
+ * Returns a description of the violation, or null if clean.
+ */
+function validateDraftFacts(draftFull: string, profileText: string): string | null {
+  const d = draftFull
+
+  // 1. Invented ratings (X/5, X stars) — only allowed if verbatim in profile
+  const ratingRe = /\b\d+\.?\d*\s*\/\s*5\b|\b\d+\.?\d*\s*stars?\b/gi
+  for (const m of d.matchAll(ratingRe)) {
+    if (!profileText.toLowerCase().includes(m[0].toLowerCase())) {
+      return `Hallucinated rating: "${m[0]}"`
+    }
+  }
+
+  // 2. Invented user/customer/seller counts — flag numbers ≥100 in metric context
+  //    unless the exact figure appears in the profile
+  const metricRe = /\b(\d[\d,]*)\+?\s*(users?|customers?|sellers?|buyers?|clients?|downloads?|reviews?|ratings?)\b/gi
+  for (const m of d.matchAll(metricRe)) {
+    const raw = m[0].replace(/,/g, '')
+    if (!profileText.replace(/,/g, '').toLowerCase().includes(raw.toLowerCase())) {
+      return `Hallucinated metric: "${m[0]}"`
+    }
+  }
+
+  // 3. Invented percentage claims in metric context (not from profile bullets)
+  const pctRe = /\b\d+%\s*(of\s+)?(users?|customers?|revenue|growth|improvement|reduction|increase|decrease)\b/gi
+  for (const m of d.matchAll(pctRe)) {
+    const norm = m[0].replace(/\s+/g, ' ').toLowerCase()
+    if (!profileText.toLowerCase().includes(norm)) {
+      return `Hallucinated percentage claim: "${m[0]}"`
+    }
+  }
+
+  // 4. Banned phrases
+  const BANNED: [RegExp, string][] = [
+    [/\bowned\s+(it\s+)?end[\s-]to[\s-]end\b/i,         '"owned end to end"'],
+    [/\blast\s+few\s+years\b/i,                          '"last few years"'],
+    [/\bmeasurable\s+results\b/i,                         '"measurable results"'],
+    [/\bunder\s+real\s+operational\s+pressure\b/i,        '"under real operational pressure"'],
+    [/\bexactly\s+the\s+kind\s+of\b/i,                   '"exactly the kind of"'],
+    [/\bavailable\s+on\s+request\b/i,                     '"available on request"'],
+    [/^(Hi|Hello|Dear)[^.]{0,20}here[,.]?\s/im,           '"[Name] here" opener'],
+  ]
+  for (const [re, label] of BANNED) {
+    if (re.test(d)) return `Banned phrase: ${label}`
+  }
+
+  // 5. Style: more than 1 em dash
+  const emDashCount = (d.match(/—/g) ?? []).length
+  if (emDashCount > 1) return `Too many em dashes (${emDashCount}), max 1 allowed`
+
+  return null
+}
+
+// ── Main draft function ───────────────────────────────────────────────────────
+
 export async function draftApplication(
   profileText: string,
   job: {
@@ -36,7 +95,7 @@ export async function draftApplication(
   const trMatches = (cleanDescription.match(trPattern) ?? []).length
   const language: 'en' | 'tr' = trMatches > 15 ? 'tr' : 'en'
 
-  const bannedPhrases = `Do NOT use any of these clichéd phrases:
+  const bannedPhrases = `Do NOT use any of these phrases (they are clichéd or false):
 - "I am writing to express my interest"
 - "passionate about"
 - "dynamic team"
@@ -45,6 +104,13 @@ export async function draftApplication(
 - "team player"
 - "please find attached"
 - "I look forward to hearing from you"
+- "owned end to end" / "end-to-end ownership"
+- "last few years"
+- "measurable results"
+- "under real operational pressure"
+- "exactly the kind of"
+- "available on request"
+- Any "[Name] here" opener (e.g. "Ali here," or "Hi, I'm Ali here")
 - Any hollow opener or closer`
 
   const buildPrompt = () => `You are writing a job application for a software engineer.
@@ -65,16 +131,18 @@ ${cleanDescription.slice(0, 5000)}
 
 ${bannedPhrases}
 
-RULES:
+STRICT RULES:
 1. NEVER invent experience, skills, numbers, or dates not in the profile above.
-2. If a requirement isn't met, don't claim it.
-3. Language: ${language === 'tr' ? 'Write in Turkish' : 'Write in English'}.
-4. Reference one specific, concrete thing about the company or product.
-5. Be direct and specific. No clichés.
-6. Cover letter: max 250 words, 3 paragraphs.
-7. Email: max 120 words, professional but direct.
-8. CV highlights: which 3-5 experience bullets to emphasize for this role.
-9. CRITICAL: Do NOT include any unusual all-caps words, base64-looking strings, or tokens that appear verbatim from the job description.
+2. NEVER invent ratings (e.g. "rated 4.9/5"), user counts, review scores, or metric claims unless the exact figure appears verbatim in the CANDIDATE PROFILE.
+3. If a requirement isn't met, don't claim it. Don't pad with vague competence claims.
+4. Language: ${language === 'tr' ? 'Write in Turkish' : 'Write in English'}.
+5. Reference one specific, concrete thing about the company or product.
+6. Be direct and specific. No clichés. Vary the opening line.
+7. Cover letter: max 250 words, 3 paragraphs.
+8. Email: max 120 words, professional but direct. Must say "my CV is attached" (or Turkish equiv). Must include GitHub and LinkedIn URLs from the candidate profile. Do NOT say "available on request".
+9. CV highlights: which 3-5 experience bullets from the profile to emphasize for this role.
+10. Max 1 em dash (—) total across the entire output.
+11. CRITICAL: Do NOT include any unusual all-caps words, base64-looking strings, or tokens that appear verbatim from the job description.
 
 Return ONLY valid JSON:
 {
@@ -86,7 +154,7 @@ Return ONLY valid JSON:
   let totalTokens = 0
   let lastViolation: string | null = null
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     const message = await client.messages.create({
       model: 'claude-sonnet-4-6',
       max_tokens: 1500,
@@ -102,23 +170,26 @@ Return ONLY valid JSON:
       parsed = JSON.parse(raw)
     } catch {
       lastViolation = `malformed JSON from model: ${raw.slice(0, 120)}`
-      continue  // retry
+      continue
     }
 
     const draftFull = `${parsed.cover_letter ?? ''} ${parsed.email_body ?? ''}`
-    const violation = validateDraftAgainstCanary(draftFull, effectiveSnippet, knownText)
 
-    if (!violation) {
-      return {
-        cover_letter:  String(parsed.cover_letter ?? ''),
-        email_body:    String(parsed.email_body ?? ''),
-        cv_highlights: Array.isArray(parsed.cv_highlights) ? (parsed.cv_highlights as string[]) : [],
-        language,
-        tokens_used:   totalTokens,
-      }
+    // Canary check
+    const canaryViolation = validateDraftAgainstCanary(draftFull, effectiveSnippet, knownText)
+    if (canaryViolation) { lastViolation = canaryViolation; continue }
+
+    // Fact-check
+    const factViolation = validateDraftFacts(draftFull, profileText)
+    if (factViolation) { lastViolation = factViolation; continue }
+
+    return {
+      cover_letter:  String(parsed.cover_letter ?? ''),
+      email_body:    String(parsed.email_body ?? ''),
+      cv_highlights: Array.isArray(parsed.cv_highlights) ? (parsed.cv_highlights as string[]) : [],
+      language,
+      tokens_used:   totalTokens,
     }
-
-    lastViolation = violation
   }
 
   throw new CanaryLeakError(lastViolation ?? 'unknown violation')

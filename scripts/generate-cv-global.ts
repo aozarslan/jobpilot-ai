@@ -27,14 +27,14 @@ const PROFILE = {
   linkedin: 'linkedin.com/in/ali-ozarslan',
   github: 'github.com/aozarslan',
   summary:
-    'Software Engineer with a strong background in backend and full-stack development, database systems and machine learning. Graduated from Bahçeşehir University (Software Engineering) and currently pursuing a Master\'s degree in Artificial Intelligence. Experienced in building production applications, developing ML solutions and working with relational and NoSQL databases.',
+    'Full-stack engineer building AI-powered products (TypeScript/Next.js + Python). Background in backend systems, ML/NLP, and database engineering. BSc Software Engineering, currently completing MSc Artificial Intelligence at Bahçeşehir University.',
   skills: {
-    Languages:       'Python, PHP, JavaScript, TypeScript, SQL, C#',
-    Backend:         'Laravel, ASP.NET Core, Node.js, REST APIs',
-    Frontend:        'React, Next.js, HTML, CSS, Tailwind',
+    Languages:       'TypeScript, Python, JavaScript, SQL, PHP, C#',
+    Backend:         'Node.js, Laravel, ASP.NET Core, REST APIs',
+    Frontend:        'Next.js, React, HTML, CSS, Tailwind',
     'AI / ML':       'Machine Learning, NLP, XGBoost, Scikit-learn, Pandas, NumPy',
-    Databases:       'MySQL, PostgreSQL, MongoDB, Oracle',
-    'Tools & DevOps':'Git, Docker, Linux, AWS, Nginx',
+    Databases:       'PostgreSQL, MySQL, MongoDB, Oracle',
+    'Tools & DevOps':'Git, Docker, AWS, Linux, Nginx',
   },
   experience: [
     {
@@ -80,9 +80,7 @@ const PROFILE = {
       period: 'Jun 2022 – Dec 2022',
       location: 'Istanbul, Türkiye',
       bullets: [
-        'Contributed to initial development phases of a virtual-store product.',
-        'Implemented backend functionality and APIs.',
-        'Gained experience in startup environment and agile workflows.',
+        'Built backend APIs for a virtual-store product during initial development; gained startup and agile experience.',
       ],
     },
     {
@@ -91,9 +89,8 @@ const PROFILE = {
       period: 'Jun 2021 – Dec 2021',
       location: 'Istanbul, Türkiye',
       bullets: [
-        'Developed ASP.NET Core backend functionalities for e-commerce.',
-        'Created custom sales plugins and integrated third-party services.',
-        'Optimized databases and supported transaction accuracy and troubleshooting.',
+        'Developed ASP.NET Core backend for e-commerce, including custom sales plugins and third-party integrations.',
+        'Optimized database queries and supported transaction accuracy.',
       ],
     },
   ],
@@ -134,7 +131,8 @@ const PROFILE = {
 // ── PDF generation ────────────────────────────────────────────────────────────
 function generatePdf(): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ margin: 50, size: 'A4', info: { Author: 'Ali Özarslan', Title: 'CV' } })
+    const MARGIN = 42
+    const doc = new PDFDocument({ margin: MARGIN, size: 'A4', info: { Author: 'Ali Özarslan', Title: 'CV' } })
     doc.registerFont('Regular', FONT_REGULAR)
     doc.registerFont('Bold',    FONT_BOLD)
 
@@ -143,85 +141,85 @@ function generatePdf(): Promise<Buffer> {
     doc.on('end',  () => resolve(Buffer.concat(chunks)))
     doc.on('error', reject)
 
-    const W    = doc.page.width - 100   // usable width
+    const W    = doc.page.width - MARGIN * 2
     const GRAY = '#444444'
     const DARK = '#111111'
     const LINE = '#cccccc'
 
     function sectionHeader(title: string) {
-      doc.moveDown(0.6)
-      doc.fontSize(10).fillColor(DARK).font('Bold').text(title.toUpperCase())
-      doc.moveTo(50, doc.y).lineTo(50 + W, doc.y).lineWidth(0.5).strokeColor(LINE).stroke()
-      doc.moveDown(0.3)
+      doc.moveDown(0.4)
+      doc.fontSize(9.5).fillColor(DARK).font('Bold').text(title.toUpperCase())
+      doc.moveTo(MARGIN, doc.y).lineTo(MARGIN + W, doc.y).lineWidth(0.5).strokeColor(LINE).stroke()
+      doc.moveDown(0.25)
     }
 
     // ── Header ──
-    doc.fontSize(20).fillColor(DARK).font('Bold').text(PROFILE.name, { align: 'left' })
-    doc.fontSize(11).fillColor(GRAY).font('Regular').text(PROFILE.title)
-    doc.moveDown(0.3)
-    doc.fontSize(9).fillColor(GRAY).text(
+    doc.fontSize(18).fillColor(DARK).font('Bold').text(PROFILE.name, { align: 'left' })
+    doc.fontSize(10.5).fillColor(GRAY).font('Regular').text(PROFILE.title)
+    doc.moveDown(0.2)
+    doc.fontSize(8.5).fillColor(GRAY).text(
       `${PROFILE.email}  ·  ${PROFILE.phone}  ·  ${PROFILE.location}`,
     )
-    doc.fontSize(9).text(
+    doc.fontSize(8.5).text(
       `${PROFILE.linkedin}  ·  ${PROFILE.github}`,
     )
-    doc.moveDown(0.3)
+    doc.moveDown(0.2)
 
     // ── Summary ──
     sectionHeader('Summary')
-    doc.fontSize(9.5).fillColor(DARK).font('Regular').text(PROFILE.summary, { lineGap: 2 })
+    doc.fontSize(9).fillColor(DARK).font('Regular').text(PROFILE.summary, { lineGap: 1.5 })
 
     // ── Skills ──
     sectionHeader('Skills')
     for (const [cat, val] of Object.entries(PROFILE.skills)) {
-      doc.fontSize(9.5).fillColor(DARK)
+      doc.fontSize(9).fillColor(DARK)
       doc.font('Bold').text(`${cat}: `, { continued: true })
-      doc.font('Regular').text(val, { lineGap: 1 })
+      doc.font('Regular').text(val, { lineGap: 0.5 })
     }
 
     // ── Experience ──
     sectionHeader('Experience')
     for (const exp of PROFILE.experience) {
-      doc.fontSize(10).font('Bold').fillColor(DARK)
+      doc.fontSize(9.5).font('Bold').fillColor(DARK)
         .text(`${exp.role}  —  ${exp.company}`, { continued: false })
-      doc.fontSize(9).font('Regular').fillColor(GRAY)
-        .text(`${exp.period}  ·  ${exp.location}`, { lineGap: 1 })
+      doc.fontSize(8.5).font('Regular').fillColor(GRAY)
+        .text(`${exp.period}  ·  ${exp.location}`, { lineGap: 0.5 })
       for (const b of exp.bullets) {
-        doc.fontSize(9.5).font('Regular').fillColor(DARK)
-          .text(`• ${b}`, { indent: 10, lineGap: 1 })
+        doc.fontSize(9).font('Regular').fillColor(DARK)
+          .text(`• ${b}`, { indent: 8, lineGap: 0.5 })
       }
-      doc.moveDown(0.4)
+      doc.moveDown(0.3)
     }
 
     // ── Projects ──
     sectionHeader('Projects')
     for (const p of PROFILE.projects) {
-      doc.fontSize(10).font('Bold').fillColor(DARK).text(p.name, { continued: true })
+      doc.fontSize(9.5).font('Bold').fillColor(DARK).text(p.name, { continued: true })
       if (p.url) {
-        doc.font('Regular').fontSize(9).fillColor(GRAY).text(`  ${p.url}`)
+        doc.font('Regular').fontSize(8.5).fillColor(GRAY).text(`  ${p.url}`)
       } else {
         doc.text('')
       }
-      doc.fontSize(9).font('Regular').fillColor(GRAY).text(p.tech, { lineGap: 1 })
-      doc.fontSize(9.5).fillColor(DARK).text(`• ${p.description}`, { indent: 10, lineGap: 1 })
-      doc.moveDown(0.3)
+      doc.fontSize(8.5).font('Regular').fillColor(GRAY).text(p.tech, { lineGap: 0.5 })
+      doc.fontSize(9).fillColor(DARK).text(`• ${p.description}`, { indent: 8, lineGap: 0.5 })
+      doc.moveDown(0.2)
     }
 
     // ── Education ──
     sectionHeader('Education')
     for (const e of PROFILE.education) {
-      doc.fontSize(10).font('Bold').fillColor(DARK).text(e.degree)
-      doc.fontSize(9).font('Regular').fillColor(GRAY).text(`${e.institution}  ·  ${e.period}`)
-      if (e.note) doc.fontSize(9).fillColor(GRAY).text(e.note, { lineGap: 1 })
-      doc.moveDown(0.3)
+      doc.fontSize(9.5).font('Bold').fillColor(DARK).text(e.degree)
+      doc.fontSize(8.5).font('Regular').fillColor(GRAY).text(`${e.institution}  ·  ${e.period}`)
+      if (e.note) doc.fontSize(8.5).fillColor(GRAY).text(e.note, { lineGap: 0.5 })
+      doc.moveDown(0.2)
     }
 
     // ── Languages & Certifications ──
     sectionHeader('Languages')
-    doc.fontSize(9.5).font('Regular').fillColor(DARK).text(PROFILE.languages)
+    doc.fontSize(9).font('Regular').fillColor(DARK).text(PROFILE.languages)
 
     sectionHeader('Certifications & Leadership')
-    doc.fontSize(9.5).font('Regular').fillColor(DARK).text(PROFILE.certifications)
+    doc.fontSize(9).font('Regular').fillColor(DARK).text(PROFILE.certifications)
 
     doc.end()
   })
@@ -232,10 +230,14 @@ async function main() {
   console.log('Generating global ATS PDF...')
   const pdfBuffer = await generatePdf()
 
-  // Save locally for preview and for seed-profile.ts to pick up
+  // Save locally for preview
   const localPath = path.join(process.cwd(), 'cv', 'Ali_Ozarslan_CV_Global.pdf')
+  const desktopPath = path.join(process.env.HOME ?? '/tmp', 'Desktop', 'Ali_Ozarslan_CV_Global_DRAFT.pdf')
   fs.writeFileSync(localPath, pdfBuffer)
+  try { fs.writeFileSync(desktopPath, pdfBuffer) } catch { /* desktop may not exist in Railway */ }
   console.log(`Saved locally: ${localPath} (${(pdfBuffer.length / 1024).toFixed(1)}KB)`)
+  console.log(`Desktop draft: ${desktopPath}`)
+  console.log('Open the PDF to review — approve with: scripts/approve-cv-global.ts')
 
   // Store in DB (approved=false pending review)
   const client = postgres(process.env.DATABASE_URL!, { max: 1 })

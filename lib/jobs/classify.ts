@@ -89,6 +89,10 @@ export function passesPreFilter(job: {
     /\b(staff\b|principal\b|lead\b|head of|director|vp\b|vice president|manager\b|chief\b|architect\b)\b/i
   if (TOO_SENIOR_RE.test(t)) return false
 
+  // 4c. Title-level US geographic restriction signals
+  const GEO_TITLE_RE = /\b(west coast|east coast|us[- ]?based|usa[- ]?only|north america[- ]?only)\b/i
+  if (GEO_TITLE_RE.test(t)) return false
+
   // 5. Date freshness check:
   //    For aggregator sources, posted_at is the original listing date (often stale).
   //    Use first_seen_at (when we ingested it) as the reliable proxy for aggregators.
@@ -116,4 +120,38 @@ export function preFilterPriority(remote_eligible: boolean | null, posted_at: Da
   const remoteScore = remote_eligible === true ? 2 : 1  // yes=2, unclear=1
   const ageMs = posted_at ? posted_at.getTime() : 0
   return remoteScore * 1e13 + ageMs
+}
+
+/**
+ * Check whether a job's title or description signals a US/specific-country-only requirement.
+ * Used as a post-ingest gate and for backfilling existing queued jobs.
+ * Returns true = job is geo-restricted (Turkey cannot apply).
+ */
+export function hasGeoRestriction(title: string, description: string): boolean {
+  const titleL = title.toLowerCase()
+  const descL  = description.toLowerCase()
+
+  // Title-level signals (already in passesPreFilter, but repeated here for standalone use)
+  if (/\b(west coast|east coast|us[- ]?based|usa[- ]?only|north america[- ]?only)\b/.test(titleL)) return true
+
+  // Description-level strong signals
+  const text = descL
+
+  // Work authorization requirement (US-centric hiring)
+  if (/\bauthorized? to work in the (us\b|united states)\b/.test(text)) return true
+  if (/\bus work authori[zs]ation\b/.test(text)) return true
+  if (/\beligible to work in the (us\b|united states)\b/.test(text)) return true
+  if (/\blegal(ly)? (authorized?|eligible) to work in the (us\b|united states)\b/.test(text)) return true
+
+  // Explicit location restriction
+  if (/\bmust (be |reside )?(located |based )?in (the )?(us\b|usa\b|united states|california|new york|texas|seattle|san francisco|bay area|boston|chicago|austin|los angeles)\b/.test(text)) return true
+  if (/\bwest coast (hours?|time zone|timezone|tz|based|only|required|preferred)\b/.test(text)) return true
+  if (/\beast coast (hours?|time zone|timezone|tz|based|only|required|preferred)\b/.test(text)) return true
+
+  // Timezone overlap required
+  if (/\b(pst|pt|pacific time|est|et|eastern time|cst|ct|central time)[,\s]+(required|mandatory|must)\b/.test(text)) return true
+  if (/\b(pst|pt|pacific time|est|et|eastern time|cst|ct|central time) overlap (is )?(required|mandatory|must)\b/.test(text)) return true
+  if (/\boverlappin?g (hours?|time) with (pst|pt|pacific|est|eastern|cst|central)\b/.test(text)) return true
+
+  return false
 }
