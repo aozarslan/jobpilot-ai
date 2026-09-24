@@ -1,15 +1,12 @@
 /**
  * Find published recruiting emails for manual companies.
  *
- * For each company without a speculative_email, fetches their careers/contact/KVKK
- * pages and looks for explicitly published recruiting email addresses.
- *
- * Rules:
- * - Only accepts: kariyer@, ik@, hr@, jobs@, careers@, insankaynaklari@,
- *   is@, isveren@, recruiting@, talent@, hiring@, apply@, iletisim@
+ * Strict rules:
+ * - Only accepts: ik@, insankaynaklari@, kariyer@, hr@, jobs@, careers@, recruitment@, recruiting@
+ * - General contact addresses (iletisim@, info@, contact@, hello@ …) are BLOCKED
  * - Never guesses or constructs addresses
- * - Never uses personal email addresses
- * - Stores email + exact source URL
+ * - Never uses personal/free email providers
+ * - Stores email + exact source URL + kvkk flag (true if found on KVKK/privacy page)
  *
  * Run: railway run --service web npx tsx scripts/find-speculative-emails.ts
  */
@@ -17,6 +14,7 @@ import postgres from 'postgres'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import * as schema from '../lib/db/schema'
 import { eq, isNull } from 'drizzle-orm'
+import { validateRecruitingEmail, isKvkkUrl } from '../lib/jobs/recruiting-email'
 
 const rawUrl = process.env.DATABASE_URL ?? ''
 const publicUrl = rawUrl
@@ -26,61 +24,45 @@ const client = postgres(publicUrl, { max: 1, ssl: 'require' })
 const db = drizzle(client, { schema })
 const { companies } = schema
 
-// Accepted recruiting email username patterns (case-insensitive)
-const RECRUITING_PREFIXES = [
-  'kariyer', 'ik', 'insankaynaklari', 'is', 'isveren',  // Turkish
-  'hr', 'jobs', 'careers', 'recruiting', 'recruitment',
-  'talent', 'hiring', 'apply', 'iletisim',
-]
-
-const RECRUITING_PREFIX_RE = new RegExp(
-  `^(${RECRUITING_PREFIXES.join('|')})@`,
-  'i'
-)
-
-// Patterns that suggest a personal address (to exclude)
-const PERSONAL_EXCLUSION_RE = /\b(gmail|yahoo|hotmail|outlook|icloud)\b/i
-
 /**
- * Extract all email addresses from HTML that match recruiting patterns.
- * Returns array of { email, context }.
+ * Extract all email addresses from HTML/text that pass recruiting validation.
  */
-function extractRecruitingEmails(html: string, domain: string): Array<{ email: string }> {
+function extractRecruitingEmails(html: string, domain: string): string[] {
   const emails = new Set<string>()
-
-  // Match email patterns in text / mailto: / data-email attributes
   const emailRe = /[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}/g
   for (const match of html.matchAll(emailRe)) {
     const email = match[0].toLowerCase()
-    if (PERSONAL_EXCLUSION_RE.test(email)) continue
-    if (!RECRUITING_PREFIX_RE.test(email)) continue
-    // Must share domain root (e.g. ik@company.com for company.com)
+    // Must share some part of domain root
     const emailDomain = email.split('@')[1]
-    const domainRoot = domain.replace(/^www\./, '').split('.').slice(-2).join('.')
-    if (!emailDomain.includes(domainRoot.split('.')[0])) continue
-    emails.add(email)
+    const domainRoot = domain.replace(/^www\./, '').split('.')[0]
+    if (!emailDomain.startsWith(domainRoot) && !emailDomain.includes(domainRoot)) continue
+    if (validateRecruitingEmail(email) === null) {
+      emails.add(email)
+    }
   }
-
-  return [...emails].map(email => ({ email }))
+  return [...emails]
 }
 
-/** Pages to try for a company. */
+/** Pages to try for a company, ordered by likelihood of having a recruiting email. */
 function pagesToTry(domain: string, careersUrl: string | null, isTurkish: boolean): string[] {
   const base = `https://${domain}`
-  const pages = [
+  const pages: (string | null)[] = [
     careersUrl,
     `${base}/kariyer`,
     `${base}/careers`,
     `${base}/jobs`,
-    `${base}/contact`,
-    `${base}/iletisim`,
     isTurkish ? `${base}/kvkk` : null,
     isTurkish ? `${base}/gizlilik` : null,
+    isTurkish ? `${base}/kisisel-verilerin-korunmasi` : null,
+    `${base}/contact`,
+    `${base}/iletisim`,
     `${base}/about`,
     `${base}/hakkimizda`,
-  ].filter(Boolean) as string[]
-
-  return [...new Set(pages)]
+    `${base}/privacy`,
+    `${base}/en/kariyer`,
+    `${base}/en/careers`,
+  ]
+  return [...new Set(pages.filter(Boolean) as string[])]
 }
 
 async function fetchPage(url: string): Promise<string | null> {
@@ -103,7 +85,7 @@ async function findEmailForCompany(
   domain: string,
   careersUrl: string | null,
   isTurkish: boolean
-): Promise<{ email: string; sourceUrl: string } | null> {
+): Promise<{ email: string; sourceUrl: string; kvkk: boolean } | null> {
   const pages = pagesToTry(domain, careersUrl, isTurkish)
 
   for (const url of pages) {
@@ -111,14 +93,14 @@ async function findEmailForCompany(
     if (!html) continue
     const found = extractRecruitingEmails(html, domain)
     if (found.length) {
-      return { email: found[0].email, sourceUrl: url }
+      const kvkk = isKvkkUrl(url)
+      return { email: found[0], sourceUrl: url, kvkk }
     }
   }
   return null
 }
 
 async function main() {
-  // Load all manual companies without a speculative_email
   const rows = await db
     .select({
       id:          companies.id,
@@ -136,11 +118,11 @@ async function main() {
 
   console.log(`\nManual companies: ${rows.length} total`)
   console.log(`Already have email: ${withEmail.length}`)
-  console.log(`To search: ${toSearch.length} (have domain)`)
-  console.log(`No domain, skipping: ${rows.filter(r => !r.speculative_email && !r.domain).length}\n`)
-  console.log('─'.repeat(80))
+  console.log(`To search (have domain): ${toSearch.length}`)
+  console.log(`No domain (skipped): ${rows.filter(r => !r.speculative_email && !r.domain).length}\n`)
+  console.log('─'.repeat(90))
 
-  const found: Array<{ name: string; email: string; sourceUrl: string }> = []
+  const found: Array<{ name: string; email: string; sourceUrl: string; kvkk: boolean }> = []
   let checked = 0
 
   for (const company of toSearch) {
@@ -154,48 +136,34 @@ async function main() {
     )
 
     if (result) {
-      console.log(`FOUND: ${result.email} (${result.sourceUrl})`)
+      const flag = result.kvkk ? ' [KVKK PAGE]' : ''
+      console.log(`FOUND: ${result.email} (${result.sourceUrl})${flag}`)
       await db.update(companies)
         .set({
           speculative_email:        result.email,
           speculative_email_source: result.sourceUrl,
+          speculative_email_kvkk:   result.kvkk,
         })
         .where(eq(companies.id, company.id))
-      found.push({ name: company.name, email: result.email, sourceUrl: result.sourceUrl })
+      found.push({ name: company.name, ...result })
     } else {
       console.log('not found')
     }
 
-    // Small delay to be polite
-    await new Promise(r => setTimeout(r, 300))
+    await new Promise(r => setTimeout(r, 250))
   }
 
-  console.log('\n─'.repeat(80))
+  console.log('\n' + '─'.repeat(90))
   console.log(`\nResults: found recruiting email for ${found.length}/${toSearch.length} searched companies`)
   console.log(`(+ ${withEmail.length} already had emails)`)
   console.log(`Total with email: ${found.length + withEmail.length}/${rows.length} manual companies\n`)
 
   if (found.length) {
     console.log('New finds:')
-    for (const f of found) {
-      console.log(`  ${f.name.padEnd(35)} ${f.email.padEnd(35)} ${f.sourceUrl}`)
-    }
-  }
-
-  // Print 5 examples (mix of new + existing)
-  const allWithEmail = [
-    ...found.map(f => ({ name: f.name, email: f.email, sourceUrl: f.sourceUrl })),
-    ...withEmail
-      .filter(r => r.speculative_email)
-      .map(r => ({ name: r.name, email: r.speculative_email!, sourceUrl: '(pre-existing)' })),
-  ].slice(0, 5)
-
-  if (allWithEmail.length) {
-    console.log('\n5 examples:')
-    console.log('  Company                             Email                           Source URL')
+    console.log('  Company                             Email                           Source URL             KVKK')
     console.log('  ' + '─'.repeat(110))
-    for (const e of allWithEmail) {
-      console.log(`  ${e.name.padEnd(35)} ${e.email.padEnd(31)} ${e.sourceUrl}`)
+    for (const f of found) {
+      console.log(`  ${f.name.padEnd(35)} ${f.email.padEnd(31)} ${f.sourceUrl.padEnd(40)} ${f.kvkk ? 'yes' : ''}`)
     }
   }
 

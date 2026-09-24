@@ -58,6 +58,7 @@ export const companies = pgTable('companies', {
   last_checked_at:          timestamp('last_checked_at'),
   speculative_email:        text('speculative_email'),
   speculative_email_source: text('speculative_email_source'),
+  speculative_email_kvkk:   boolean('speculative_email_kvkk').default(false),
   speculative_last_sent_at: timestamp('speculative_last_sent_at'),
   created_at:               timestamp('created_at').defaultNow(),
 })

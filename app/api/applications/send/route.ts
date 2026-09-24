@@ -79,7 +79,7 @@ export async function POST(req: NextRequest) {
     try {
       const isSpeculative = item.source === 'speculative'
       const subject = isSpeculative
-        ? `Yazılım Mühendisi Başvurusu`
+        ? `Yazılım Mühendisi Başvurusu – Ali Özarslan`
         : `Application – ${item.job_title}`
       const logTarget = isSpeculative
         ? `${item.spec_company} (speculative)`

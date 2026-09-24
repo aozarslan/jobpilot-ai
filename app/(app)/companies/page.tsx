@@ -17,6 +17,7 @@ export default async function CompaniesPage() {
       last_checked_at:          companies.last_checked_at,
       speculative_email:        companies.speculative_email,
       speculative_email_source: companies.speculative_email_source,
+      speculative_email_kvkk:   companies.speculative_email_kvkk,
       speculative_last_sent_at: companies.speculative_last_sent_at,
     })
     .from(companies)
@@ -84,6 +85,7 @@ export default async function CompaniesPage() {
                   lastCheckedAt={c.last_checked_at}
                   speculativeEmail={c.speculative_email}
                   speculativeEmailSource={c.speculative_email_source}
+                  speculativeEmailKvkk={c.speculative_email_kvkk ?? false}
                   speculativeLastSentAt={c.speculative_last_sent_at}
                   speculativeApp={specApp ? { ...specApp, status: specApp.status ?? 'draft' } : null}
                 />

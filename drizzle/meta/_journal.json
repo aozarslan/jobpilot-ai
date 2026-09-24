@@ -64,6 +64,13 @@
       "when": 1769075200000,
       "tag": "0008_speculative",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1769161600000,
+      "tag": "0009_speculative_kvkk",
+      "breakpoints": true
     }
   ]
 }

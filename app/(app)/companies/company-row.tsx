@@ -21,13 +21,14 @@ interface Props {
   lastCheckedAt: Date | null
   speculativeEmail: string | null
   speculativeEmailSource: string | null
+  speculativeEmailKvkk: boolean
   speculativeLastSentAt: Date | null
   speculativeApp: SpecApp | null
 }
 
 export default function CompanyRow({
   id, name, careersUrl, inferred, country, isTurkish, lastCheckedAt,
-  speculativeEmail, speculativeEmailSource, speculativeLastSentAt, speculativeApp,
+  speculativeEmail, speculativeEmailSource, speculativeEmailKvkk, speculativeLastSentAt, speculativeApp,
 }: Props) {
   const router = useRouter()
   const [checking, setChecking] = useState(false)
@@ -41,6 +42,7 @@ export default function CompanyRow({
   const [emailBody, setEmailBody] = useState(speculativeApp?.email_body ?? '')
   const [msg, setMsg] = useState('')
   const [currentSpecEmail, setCurrentSpecEmail] = useState(speculativeEmail)
+  const [currentKvkk, setCurrentKvkk] = useState(speculativeEmailKvkk)
   const [settingEmail, setSettingEmail] = useState(false)
   const [newEmail, setNewEmail] = useState('')
   const [newEmailSource, setNewEmailSource] = useState('')
@@ -112,6 +114,7 @@ export default function CompanyRow({
       const data = await res.json()
       if (!res.ok) { setMsg(data.error ?? 'Save failed'); return }
       setCurrentSpecEmail(newEmail)
+      setCurrentKvkk(data.kvkk ?? false)
       setSettingEmail(false)
       setNewEmail('')
       setNewEmailSource('')
@@ -154,6 +157,14 @@ export default function CompanyRow({
                   className="text-zinc-400 hover:text-blue-500 flex-shrink-0" title="Source page">
                   ↗
                 </a>
+              )}
+              {currentKvkk && (
+                <span
+                  className="px-1 py-0.5 text-[10px] rounded bg-amber-100 text-amber-700 font-medium flex-shrink-0"
+                  title="Found on KVKK/privacy page — verify this is a valid recruiting address before sending"
+                >
+                  kvkk
+                </span>
               )}
               {speculativeLastSentAt && (
                 <span className="text-zinc-400" title={speculativeLastSentAt.toISOString()}>

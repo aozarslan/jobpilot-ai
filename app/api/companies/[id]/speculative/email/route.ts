@@ -3,6 +3,7 @@ import { companies } from '@/lib/db/schema'
 import { eq } from 'drizzle-orm'
 import { getSession } from '@/lib/auth/session'
 import { NextRequest, NextResponse } from 'next/server'
+import { validateRecruitingEmail, isKvkkUrl } from '@/lib/jobs/recruiting-email'
 
 // PUT /api/companies/[id]/speculative/email
 // Body: { email: string, source_url: string }
@@ -21,20 +22,25 @@ export async function PUT(
     return NextResponse.json({ error: 'email and source_url required' }, { status: 400 })
   }
 
-  // Basic validation: must look like a recruiting address
-  const RECRUITING_PREFIX_RE = /^(kariyer|ik|insankaynaklari|is|isveren|hr|jobs|careers|recruiting|recruitment|talent|hiring|apply|iletisim)@/i
-  if (!RECRUITING_PREFIX_RE.test(email)) {
-    return NextResponse.json({ error: 'Email must use a recognized recruiting prefix (e.g. kariyer@, hr@, jobs@)' }, { status: 400 })
+  const validationError = validateRecruitingEmail(email)
+  if (validationError) {
+    return NextResponse.json({ error: validationError }, { status: 400 })
   }
 
+  const kvkk = isKvkkUrl(source_url)
+
   const res = await db.update(companies)
-    .set({ speculative_email: email, speculative_email_source: source_url })
+    .set({
+      speculative_email:        email,
+      speculative_email_source: source_url,
+      speculative_email_kvkk:   kvkk,
+    })
     .where(eq(companies.id, companyId))
     .returning({ id: companies.id })
 
   if (!res[0]) return NextResponse.json({ error: 'Company not found' }, { status: 404 })
 
-  return NextResponse.json({ ok: true })
+  return NextResponse.json({ ok: true, kvkk })
 }
 
 // DELETE /api/companies/[id]/speculative/email — clear the email
@@ -48,7 +54,11 @@ export async function DELETE(
   const { id: companyId } = await params
 
   await db.update(companies)
-    .set({ speculative_email: null, speculative_email_source: null })
+    .set({
+      speculative_email:        null,
+      speculative_email_source: null,
+      speculative_email_kvkk:   false,
+    })
     .where(eq(companies.id, companyId))
 
   return NextResponse.json({ ok: true })
