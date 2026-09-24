@@ -209,7 +209,7 @@ export async function resolveAggregatorApplyUrls(db: any): Promise<{
 
     // ── (c) Career/apply email in description ────────────────────────────────
     const emailMatch = desc.match(/[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}/g)
-    const careerEmail = emailMatch?.find(e => /recruit|career|hr|job|talent|hiring|apply/i.test(e)) ?? null
+    const careerEmail = emailMatch?.find((e: string) => /recruit|career|hr|job|talent|hiring|apply/i.test(e)) ?? null
     if (careerEmail) {
       await db.update(jobs)
         .set({ direct_apply_url: `mailto:${careerEmail}`, direct_apply_source: 'email' })
