@@ -59,7 +59,7 @@ SCORING RULES — follow exactly:
 
 fit_score:
 - Base: skill match + role clarity + eligibility + seniority
-- If title contains "Senior" AND the description does NOT explicitly state "up to 3 years", "1-3 years", "2-4 years" or equivalent: cap fit_score at 60
+- If seniority_match is "senior" (title contains "Senior" OR required years ≥ 5) AND the description does NOT explicitly state "up to 3 years", "1-3 years", "2-4 years" or equivalent: cap fit_score at 60
 - Boost +5: role combines TypeScript/Next.js OR Python backend with AI/LLM/ML features
 - Boost +5: title is junior, mid-level, or unlabeled (no seniority prefix)
 - Boost +3: location explicitly mentions EMEA, Europe, Turkey, worldwide, or "remote-friendly"

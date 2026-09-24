@@ -13,13 +13,20 @@ import {
   Loader2, RefreshCw, Wand2, CheckCircle2, Clock, Copy, AlertTriangle
 } from 'lucide-react'
 
+const AGGREGATOR_SOURCES = ['wwr', 'remoteok', 'remotive', 'himalayas']
+
 interface Job {
   id: string; company_name: string; title: string; location: string
-  remote_eligible: boolean | null; apply_url: string | null; source: string
+  remote_eligible: boolean | null; apply_url: string | null; direct_apply_url: string | null; source: string
   salary_min: number | null; salary_max: number | null; salary_currency: string
   description: string; ai_canary: boolean | null; canary_snippet: string | null
   job_scores: { fit_score: number; eligible_from_turkey: string; seniority_match: string; matching_skills: string[]; missing_skills: string[]; red_flags: string[]; reason: string }[]
   applications: { id: string; status: string; cover_letter: string; email_body: string; apply_email: string | null }[]
+}
+
+function getCanonicalApplyUrl(job: Job): string | null {
+  if (AGGREGATOR_SOURCES.includes(job.source)) return job.direct_apply_url
+  return job.apply_url
 }
 
 function ScoreBadge({ score }: { score: number }) {
@@ -65,7 +72,8 @@ function JobCard({ job }: { job: Job }) {
 
   async function approve() {
     setApproving(true)
-    const isATS = !applyEmail && !!job.apply_url
+    const canonicalUrl = getCanonicalApplyUrl(job)
+    const isATS = !applyEmail && !!canonicalUrl
     const res = await fetch('/api/applications/approve', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -102,7 +110,9 @@ function JobCard({ job }: { job: Job }) {
     router.refresh()
   }
 
-  const hasATS = !!job.apply_url && !app?.apply_email
+  const canonicalUrl = getCanonicalApplyUrl(job)
+  const hasATS = !!canonicalUrl && !app?.apply_email
+  const noDirectApply = AGGREGATOR_SOURCES.includes(job.source) && !job.direct_apply_url
   const isCanary = !!job.ai_canary
 
   return (
@@ -182,10 +192,13 @@ function JobCard({ job }: { job: Job }) {
                 <label className="text-xs font-medium text-zinc-600">Apply email</label>
                 <div className="flex gap-2 items-center">
                   <Input value={applyEmail} onChange={e => setApplyEmail(e.target.value)} placeholder={hasATS ? 'ATS apply (no email needed)' : 'recruiting@company.com'} className="h-7 text-xs" />
-                  {hasATS && job.apply_url && (
-                    <a href={job.apply_url} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 flex items-center gap-1 whitespace-nowrap hover:underline">
+                  {hasATS && canonicalUrl && (
+                    <a href={canonicalUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 flex items-center gap-1 whitespace-nowrap hover:underline">
                       Open ATS <ExternalLink size={10} />
                     </a>
+                  )}
+                  {noDirectApply && (
+                    <span className="text-xs text-zinc-400 whitespace-nowrap">No direct apply path</span>
                   )}
                   {hasATS && coverLetter && (
                     <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => copyText(coverLetter, 'Cover letter')}>
