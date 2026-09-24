@@ -93,17 +93,21 @@ function candidateDomains(name: string): string[] {
 }
 
 async function fetchPage(url: string): Promise<{ html: string; finalUrl: string } | null> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 7000)
   try {
     const res = await fetch(`https://${url}`, {
-      signal: AbortSignal.timeout(7000),
+      signal: controller.signal,
       headers: { 'User-Agent': 'Mozilla/5.0 (compatible; JobPilot/1.0)' },
       redirect: 'follow',
     })
+    clearTimeout(timer)
     if (!res.ok) return null
     const ct = res.headers.get('content-type') ?? ''
     if (!ct.includes('text/html')) return null
     return { html: await res.text(), finalUrl: res.url }
   } catch {
+    clearTimeout(timer)
     return null
   }
 }

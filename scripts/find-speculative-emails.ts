@@ -66,17 +66,21 @@ function pagesToTry(domain: string, careersUrl: string | null, isTurkish: boolea
 }
 
 async function fetchPage(url: string): Promise<string | null> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 6000)
   try {
     const res = await fetch(url, {
-      signal: AbortSignal.timeout(6000),
+      signal: controller.signal,
       headers: { 'User-Agent': 'Mozilla/5.0 (compatible; JobPilot/1.0)' },
       redirect: 'follow',
     })
+    clearTimeout(timer)
     if (!res.ok) return null
     const ct = res.headers.get('content-type') ?? ''
     if (!ct.includes('text/html') && !ct.includes('text/plain')) return null
     return res.text()
   } catch {
+    clearTimeout(timer)
     return null
   }
 }

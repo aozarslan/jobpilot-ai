@@ -100,11 +100,14 @@ async function fetchCompanySummary(domain: string | null, careersUrl: string | n
   if (careersUrl) urls.push(careersUrl)
 
   for (const url of urls) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 5000)
     try {
       const res = await fetch(url, {
-        signal: AbortSignal.timeout(5000),
+        signal: controller.signal,
         headers: { 'User-Agent': 'Mozilla/5.0 (compatible; JobPilot/1.0)' },
       })
+      clearTimeout(timer)
       if (!res.ok) continue
       const html = await res.text()
 
@@ -122,6 +125,7 @@ async function fetchCompanySummary(domain: string | null, careersUrl: string | n
       const titleMatch = html.match(/<title>([^<]{5,100})<\/title>/i)
       if (titleMatch?.[1]) return titleMatch[1].trim()
     } catch {
+      clearTimeout(timer)
       // Continue to next URL
     }
   }
