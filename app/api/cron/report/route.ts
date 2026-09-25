@@ -10,7 +10,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  const [top, statusCounts, aggNoUrl, smJobs, newCos, appCounts, scoreDistribution, preFilterStats, scoreByModel, top15Eligible] = await Promise.all([
+  const [top, statusCounts, aggNoUrl, smJobs, newCos, appCounts, scoreDistribution, preFilterStats, scoreByModel, top15Eligible, topSkipped] = await Promise.all([
     // Top 20 queued
     db.select({
       title: jobs.title,
@@ -109,7 +109,20 @@ export async function GET(req: NextRequest) {
         AND js.eligible_from_turkey IN ('yes', 'likely')
       ORDER BY lower(j.company_name), js.fit_score DESC NULLS LAST
     `),
+
+    // Top 20 skipped jobs by score (diagnostic — shows why gate keeps them out)
+    db.execute(sql`
+      SELECT j.title, j.company_name, j.location, js.fit_score, js.eligible_from_turkey,
+             COALESCE(js.scored_by, 'haiku') AS scored_by, c.hires_emea, c.hires_emea_evidence
+      FROM jobs j
+      JOIN job_scores js ON js.job_id = j.id
+      LEFT JOIN companies c ON lower(c.name) = lower(j.company_name)
+      WHERE j.status = 'skipped'
+        AND js.fit_score >= 60
+      ORDER BY js.fit_score DESC NULLS LAST
+      LIMIT 20
+    `),
   ])
 
-  return NextResponse.json({ top, statusCounts, aggNoUrl, smJobs, newCos, appCounts, scoreDistribution, preFilterStats, scoreByModel, top15Eligible })
+  return NextResponse.json({ top, statusCounts, aggNoUrl, smJobs, newCos, appCounts, scoreDistribution, preFilterStats, scoreByModel, top15Eligible, topSkipped })
 }
