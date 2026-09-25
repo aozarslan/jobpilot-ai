@@ -1,15 +1,34 @@
 import { db } from '@/lib/db'
-import { jobs, job_scores, applications, profile } from '@/lib/db/schema'
+import { jobs, job_scores, applications, profile, companies } from '@/lib/db/schema'
 import { eq, desc, sql } from 'drizzle-orm'
 import { DashboardClient } from './client'
 
 export const revalidate = 0
 
 export default async function DashboardPage() {
-  // Load queued jobs (include canary fields)
+  // Load queued jobs with company EMEA evidence
   const jobRows = await db
-    .select()
+    .select({
+      id: jobs.id,
+      company_id: jobs.company_id,
+      company_name: jobs.company_name,
+      title: jobs.title,
+      location: jobs.location,
+      remote_eligible: jobs.remote_eligible,
+      apply_url: jobs.apply_url,
+      direct_apply_url: jobs.direct_apply_url,
+      source: jobs.source,
+      salary_min: jobs.salary_min,
+      salary_max: jobs.salary_max,
+      salary_currency: jobs.salary_currency,
+      description: jobs.description,
+      ai_canary: jobs.ai_canary,
+      canary_snippet: jobs.canary_snippet,
+      ingested_at: jobs.ingested_at,
+      hires_emea_evidence: companies.hires_emea_evidence,
+    })
     .from(jobs)
+    .leftJoin(companies, eq(jobs.company_id, companies.id))
     .where(eq(jobs.status, 'queued'))
     .orderBy(desc(jobs.ingested_at))
     .limit(50)

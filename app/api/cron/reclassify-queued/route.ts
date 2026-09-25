@@ -69,8 +69,8 @@ export async function POST(req: NextRequest) {
       await db.update(jobs).set({ status: 'skipped' }).where(eq(jobs.id, job.id))
     }
 
-    // 3. Eligibility gate: must have eligible_from_turkey='yes' (not 'unclear')
-    if (!dropReason && job.eligible_from_turkey && job.eligible_from_turkey !== 'yes') {
+    // 3. Eligibility gate: must have eligible_from_turkey in ('yes', 'likely')
+    if (!dropReason && job.eligible_from_turkey && !['yes', 'likely'].includes(job.eligible_from_turkey)) {
       dropReason = `eligible=${job.eligible_from_turkey}`
       await db.update(jobs).set({ status: 'skipped' }).where(eq(jobs.id, job.id))
     }

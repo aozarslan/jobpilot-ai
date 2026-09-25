@@ -32,6 +32,7 @@ interface Job {
   remote_eligible: boolean | null; apply_url: string | null; direct_apply_url: string | null; source: string
   salary_min: number | null; salary_max: number | null; salary_currency: string
   description: string; ai_canary: boolean | null; canary_snippet: string | null
+  hires_emea_evidence: string | null
   job_scores: { fit_score: number; eligible_from_turkey: string; seniority_match: string; matching_skills: string[]; missing_skills: string[]; red_flags: string[]; reason: string }[]
   applications: { id: string; status: string; cover_letter: string; email_body: string; apply_email: string | null }[]
 }
@@ -69,16 +70,21 @@ function ScoreBadge({ score }: { score: number }) {
   return <Badge variant={variant}>{score}</Badge>
 }
 
-function EligibleBadge({ eligible }: { eligible: string }) {
+function EligibleBadge({ eligible, evidence }: { eligible: string; evidence?: string | null }) {
   if (eligible === 'yes') return <Badge variant="success">Turkey ✓</Badge>
   if (eligible === 'no') return <Badge variant="danger">Turkey ✗</Badge>
+  if (eligible === 'likely') return (
+    <span title={evidence ? `Likely eligible — ${evidence}` : 'Likely eligible (EMEA company)'}>
+      <Badge variant="warning">⚠ Likely</Badge>
+    </span>
+  )
   return <Badge variant="warning">Turkey ?</Badge>
 }
 
 function ApplicationKitPanel({ kit, app, job }: {
   kit: AnswerKit
   app: { cover_letter: string; email_body: string } | undefined
-  job: { title: string; company_name: string }
+  job: { title: string; company_name: string; hires_emea_evidence?: string | null; eligible_from_turkey?: string }
 }) {
   const [open, setOpen] = useState(false)
   const [question, setQuestion] = useState('')
@@ -138,6 +144,18 @@ function ApplicationKitPanel({ kit, app, job }: {
       </button>
       {open && (
         <div className="px-3 pb-3 space-y-3 border-t border-zinc-100">
+          {/* Eligibility evidence for 'likely' jobs */}
+          {job.eligible_from_turkey === 'likely' && (
+            <div className="mt-2 flex items-start gap-2 rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800">
+              <AlertTriangle size={12} className="shrink-0 mt-0.5" />
+              <span>
+                <strong>Verify location:</strong>{' '}
+                {job.hires_emea_evidence
+                  ? `Company evidence: "${job.hires_emea_evidence}"`
+                  : 'Company appears to hire in EMEA — confirm Turkey is eligible before applying.'}
+              </span>
+            </div>
+          )}
           {/* Answer rows */}
           <div className="space-y-1.5 mt-2">
             {items.map(({ label, value }) => (
@@ -309,7 +327,7 @@ function JobCard({ job, answerKit }: { job: Job; answerKit: AnswerKit | null }) 
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               {score && <ScoreBadge score={score.fit_score} />}
-              {score && <EligibleBadge eligible={score.eligible_from_turkey} />}
+              {score && <EligibleBadge eligible={score.eligible_from_turkey} evidence={job.hires_emea_evidence} />}
               {score && <Badge variant="outline" className="text-xs">{score.seniority_match}</Badge>}
               {job.remote_eligible && <Badge variant="info" className="text-xs">Remote</Badge>}
               {isCanary && <Badge variant="danger" className="text-xs">⚠ canary</Badge>}
@@ -361,7 +379,16 @@ function JobCard({ job, answerKit }: { job: Job; answerKit: AnswerKit | null }) 
 
           {/* Application kit */}
           {answerKit && (
-            <ApplicationKitPanel kit={answerKit} app={app} job={job} />
+            <ApplicationKitPanel
+              kit={answerKit}
+              app={app}
+              job={{
+                title: job.title,
+                company_name: job.company_name,
+                hires_emea_evidence: job.hires_emea_evidence,
+                eligible_from_turkey: score?.eligible_from_turkey,
+              }}
+            />
           )}
 
           {/* Draft section */}
