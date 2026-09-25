@@ -5,8 +5,11 @@ import { getSession } from '@/lib/auth/session'
 import { NextRequest, NextResponse } from 'next/server'
 
 export async function POST(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const session = await getSession()
-  if (!session.authenticated) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const cronSecret = _req.headers.get('x-cron-secret')
+  if (cronSecret !== process.env.CRON_SECRET) {
+    const session = await getSession()
+    if (!session.authenticated) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  }
 
   const { id } = await params
 
