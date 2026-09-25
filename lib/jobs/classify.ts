@@ -99,7 +99,7 @@ export function passesPreFilter(job: {
   // 5. Title-level geographic restriction → not eligible from Turkey
   //    Any region word that excludes Turkey makes the job ineligible.
   const GEO_TITLE_RE =
-    /\b(west coast|east coast|us[- ]?based|usa[- ]?only|north america[- ]?only|\buk\b|\busa\b|united kingdom|canada[- ]?only|australia[- ]?only|latam|apac)\b/i
+    /\b(west coast|east coast|us[- ]?based|usa[- ]?only|north america[- ]?only|\buk\b|\busa\b|united kingdom|canada[- ]?only|australia[- ]?only|latam|apac|colombia|brazil|mexico|argentina|chile|india[- ]?only)\b/i
   if (GEO_TITLE_RE.test(t)) return false
 
   // 6. Date freshness check:

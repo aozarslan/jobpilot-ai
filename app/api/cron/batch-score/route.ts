@@ -66,12 +66,12 @@ export async function POST(req: NextRequest) {
       SELECT DISTINCT lower(j.company_name) AS company_name
       FROM applications a JOIN jobs j ON j.id = a.job_id
       WHERE a.status IN ('sent', 'applied_via_ats', 'replied', 'interview')
-      AND a.sent_at >= ${ninetyDaysAgo.toISOString()}
+      AND COALESCE(a.sent_at, a.created_at) >= ${ninetyDaysAgo.toISOString()}
       UNION
       SELECT DISTINCT lower(c.name) AS company_name
       FROM applications a JOIN companies c ON c.id = a.company_id
       WHERE a.status IN ('sent', 'applied_via_ats', 'replied', 'interview')
-      AND a.sent_at >= ${ninetyDaysAgo.toISOString()}
+      AND COALESCE(a.sent_at, a.created_at) >= ${ninetyDaysAgo.toISOString()}
     `)
     const cooldownCompanies = new Set<string>(
       (cooldownRows as unknown as { company_name: string }[]).map(r => r.company_name)
