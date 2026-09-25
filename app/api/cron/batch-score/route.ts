@@ -1,5 +1,5 @@
 import { db } from '@/lib/db'
-import { profile, jobs, job_scores, logs } from '@/lib/db/schema'
+import { profile, jobs, job_scores, logs, companies } from '@/lib/db/schema'
 import { eq, and, or, isNull, sql, desc } from 'drizzle-orm'
 import { NextRequest, NextResponse } from 'next/server'
 import { passesPreFilter } from '@/lib/jobs/classify'
@@ -14,7 +14,7 @@ const BATCH_OUTPUT_COST = 2.50 / 1_000_000   // per token
 const TOKENS_INPUT_EST  = 1700
 const TOKENS_OUTPUT_EST = 300
 const COST_PER_JOB = TOKENS_INPUT_EST * BATCH_INPUT_COST + TOKENS_OUTPUT_EST * BATCH_OUTPUT_COST
-const BUDGET_USD = 6.0
+const BUDGET_USD = 2.5
 const MAX_JOBS   = Math.floor(BUDGET_USD / COST_PER_JOB)   // ~3,750
 
 // POST /api/cron/batch-score
@@ -77,6 +77,10 @@ export async function POST(req: NextRequest) {
       (cooldownRows as unknown as { company_name: string }[]).map(r => r.company_name)
     )
 
+    // Load EMEA companies set
+    const emeaRows = await db.select({ name: companies.name }).from(companies).where(eq(companies.hires_emea, true))
+    const emeaSet = new Set(emeaRows.map(r => r.name.toLowerCase()))
+
     // Load job data for the batch
     const jobIds = meta?.job_ids ?? []
     const jobMap = new Map<string, typeof jobs.$inferSelect>()
@@ -116,8 +120,12 @@ export async function POST(req: NextRequest) {
       }
 
       const fitScore = Number(parsed.fit_score ?? 0)
-      const eligible = String(parsed.eligible_from_turkey ?? 'unclear')
+      let eligible = String(parsed.eligible_from_turkey ?? 'unclear')
       const tokens = result.result.message.usage.input_tokens + result.result.message.usage.output_tokens
+
+      if (eligible === 'unclear' && emeaSet.has(job.company_name.toLowerCase())) {
+        eligible = 'likely'
+      }
 
       await db.insert(job_scores).values({
         job_id:               jobId,
@@ -130,6 +138,7 @@ export async function POST(req: NextRequest) {
         reason:               String(parsed.reason ?? ''),
         tokens_used:          tokens,
         scored_at:            new Date(),
+        scored_by:            'haiku',
       }).onConflictDoUpdate({
         target: job_scores.job_id,
         set: {
@@ -142,10 +151,11 @@ export async function POST(req: NextRequest) {
           reason:               String(parsed.reason ?? ''),
           tokens_used:          tokens,
           scored_at:            new Date(),
+          scored_by:            'haiku',
         },
       })
 
-      const shouldQueue = fitScore >= 65 && eligible === 'yes'
+      const shouldQueue = fitScore >= 60 && (eligible === 'yes' || eligible === 'likely')
       const newStatus   = shouldQueue ? 'queued' : 'skipped'
       await db.update(jobs).set({ status: newStatus }).where(eq(jobs.id, jobId))
       if (!shouldQueue) skippedJobIds.push(jobId)

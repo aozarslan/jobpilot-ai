@@ -62,6 +62,8 @@ export const companies = pgTable('companies', {
   speculative_email_kvkk:   boolean('speculative_email_kvkk').default(false),
   speculative_last_sent_at: timestamp('speculative_last_sent_at'),
   created_at:               timestamp('created_at').defaultNow(),
+  hires_emea:               boolean('hires_emea').default(false).notNull(),
+  hires_emea_evidence:      text('hires_emea_evidence'),
 })
 
 export const jobs = pgTable('jobs', {
@@ -103,6 +105,7 @@ export const job_scores = pgTable('job_scores', {
   reason:                 text('reason'),
   tokens_used:            integer('tokens_used').default(0),
   scored_at:              timestamp('scored_at').defaultNow(),
+  scored_by:              text('scored_by').default('haiku'),
 })
 
 export const applications = pgTable('applications', {

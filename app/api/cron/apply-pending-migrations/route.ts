@@ -20,5 +20,27 @@ export async function POST(req: NextRequest) {
     results.push(`answer_bank: ${e}`)
   }
 
+  // 0011: hires_emea + hires_emea_evidence on companies; scored_by on job_scores
+  try {
+    await db.execute(sql`ALTER TABLE "companies" ADD COLUMN IF NOT EXISTS "hires_emea" boolean DEFAULT false NOT NULL`)
+    results.push('hires_emea: ok')
+  } catch (e) {
+    results.push(`hires_emea: ${e}`)
+  }
+
+  try {
+    await db.execute(sql`ALTER TABLE "companies" ADD COLUMN IF NOT EXISTS "hires_emea_evidence" text`)
+    results.push('hires_emea_evidence: ok')
+  } catch (e) {
+    results.push(`hires_emea_evidence: ${e}`)
+  }
+
+  try {
+    await db.execute(sql`ALTER TABLE "job_scores" ADD COLUMN IF NOT EXISTS "scored_by" text DEFAULT 'haiku'`)
+    results.push('scored_by: ok')
+  } catch (e) {
+    results.push(`scored_by: ${e}`)
+  }
+
   return NextResponse.json({ ok: true, results })
 }

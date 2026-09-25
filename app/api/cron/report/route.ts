@@ -10,7 +10,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  const [top, statusCounts, aggNoUrl, smJobs, newCos, appCounts, scoreDistribution, preFilterStats] = await Promise.all([
+  const [top, statusCounts, aggNoUrl, smJobs, newCos, appCounts, scoreDistribution, preFilterStats, scoreByModel, top15Eligible] = await Promise.all([
     // Top 20 queued
     db.select({
       title: jobs.title,
@@ -82,7 +82,34 @@ export async function GET(req: NextRequest) {
       FROM jobs
       WHERE status = 'new'
     `),
+
+    // Score distribution by model (Haiku vs Sonnet)
+    db.execute(sql`
+      SELECT
+        COALESCE(scored_by, 'haiku') AS model,
+        (fit_score / 10) * 10 AS band,
+        count(*) AS cnt
+      FROM job_scores
+      WHERE fit_score IS NOT NULL
+      GROUP BY model, band
+      ORDER BY model, band DESC
+    `),
+
+    // Top 15 eligible (yes/likely) queued jobs, one per company, with evidence
+    db.execute(sql`
+      SELECT DISTINCT ON (lower(j.company_name))
+        j.id, j.title, j.company_name, j.location, j.apply_url, j.direct_apply_url,
+        j.source, js.fit_score, js.eligible_from_turkey, js.seniority_match,
+        js.reason, COALESCE(js.scored_by, 'haiku') AS scored_by,
+        c.hires_emea_evidence
+      FROM jobs j
+      JOIN job_scores js ON js.job_id = j.id
+      LEFT JOIN companies c ON lower(c.name) = lower(j.company_name)
+      WHERE j.status = 'queued'
+        AND js.eligible_from_turkey IN ('yes', 'likely')
+      ORDER BY lower(j.company_name), js.fit_score DESC NULLS LAST
+    `),
   ])
 
-  return NextResponse.json({ top, statusCounts, aggNoUrl, smJobs, newCos, appCounts, scoreDistribution, preFilterStats })
+  return NextResponse.json({ top, statusCounts, aggNoUrl, smJobs, newCos, appCounts, scoreDistribution, preFilterStats, scoreByModel, top15Eligible })
 }

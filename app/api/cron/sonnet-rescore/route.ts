@@ -1,5 +1,5 @@
 import { db } from '@/lib/db'
-import { profile, jobs, job_scores, logs } from '@/lib/db/schema'
+import { profile, jobs, job_scores, logs, companies } from '@/lib/db/schema'
 import { eq, sql, desc } from 'drizzle-orm'
 import { NextRequest, NextResponse } from 'next/server'
 import { buildScorePrompt } from '@/lib/claude/score'
@@ -9,7 +9,7 @@ import { detectAndStripCanary } from '@/lib/jobs/canary'
 // Sonnet pricing: $3.00/1M input, $15.00/1M output
 const INPUT_COST  = 3.00 / 1_000_000
 const OUTPUT_COST = 15.00 / 1_000_000
-const TOP_N = 40
+const TOP_N = 30
 
 // POST /api/cron/sonnet-rescore
 // Re-scores the top N queued jobs with Sonnet for higher quality ranking.
@@ -44,6 +44,10 @@ export async function POST(req: NextRequest) {
   if (!topJobs.length) {
     return NextResponse.json({ ok: true, rescored: 0, message: 'No queued jobs to re-score' })
   }
+
+  // Load EMEA companies set
+  const emeaRows = await db.select({ name: companies.name }).from(companies).where(eq(companies.hires_emea, true))
+  const emeaSet = new Set(emeaRows.map(r => r.name.toLowerCase()))
 
   const Anthropic = (await import('@anthropic-ai/sdk')).default
   const client = new Anthropic()
@@ -85,8 +89,12 @@ export async function POST(req: NextRequest) {
     }
 
     const newScore = Number(parsed.fit_score ?? 0)
-    const eligible = String(parsed.eligible_from_turkey ?? 'unclear')
+    let eligible = String(parsed.eligible_from_turkey ?? 'unclear')
     const tokens = message.usage.input_tokens + message.usage.output_tokens
+
+    if (eligible === 'unclear' && emeaSet.has(job.company_name.toLowerCase())) {
+      eligible = 'likely'
+    }
 
     await db.update(job_scores).set({
       fit_score:            newScore,
@@ -98,10 +106,11 @@ export async function POST(req: NextRequest) {
       reason:               String(parsed.reason ?? ''),
       tokens_used:          tokens,
       scored_at:            new Date(),
+      scored_by:            'sonnet',
     }).where(eq(job_scores.job_id, job.id))
 
     // Re-evaluate queue status with Sonnet score
-    const shouldQueue = newScore >= 65 && eligible === 'yes'
+    const shouldQueue = newScore >= 60 && (eligible === 'yes' || eligible === 'likely')
     if (!shouldQueue) {
       await db.update(jobs).set({ status: 'skipped' }).where(eq(jobs.id, job.id))
     }
