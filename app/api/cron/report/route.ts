@@ -10,7 +10,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  const [top, statusCounts, aggNoUrl, smJobs, newCos, appCounts, scoreDistribution, preFilterStats, scoreByModel, top15Eligible, topSkipped, steuartLookup] = await Promise.all([
+  const [top, statusCounts, aggNoUrl, smJobs, newCos, appCounts, scoreDistribution, preFilterStats, scoreByModel, top15Eligible, topSkipped] = await Promise.all([
     // Top 20 queued
     db.select({
       title: jobs.title,
@@ -123,17 +123,7 @@ export async function GET(req: NextRequest) {
       LIMIT 20
     `),
 
-    // STEUART NUTRITION lookup
-    db.execute(sql`
-      SELECT j.id, j.title, j.company_name, j.location, j.source, j.status,
-             j.apply_url, j.direct_apply_url, js.fit_score, js.eligible_from_turkey,
-             COALESCE(js.scored_by, 'haiku') AS scored_by
-      FROM jobs j
-      LEFT JOIN job_scores js ON js.job_id = j.id
-      WHERE lower(j.company_name) LIKE '%steuart%' OR lower(j.company_name) LIKE '%nutrition%'
-      LIMIT 5
-    `),
   ])
 
-  return NextResponse.json({ top, statusCounts, aggNoUrl, smJobs, newCos, appCounts, scoreDistribution, preFilterStats, scoreByModel, top15Eligible, topSkipped, steuartLookup })
+  return NextResponse.json({ top, statusCounts, aggNoUrl, smJobs, newCos, appCounts, scoreDistribution, preFilterStats, scoreByModel, top15Eligible, topSkipped })
 }
