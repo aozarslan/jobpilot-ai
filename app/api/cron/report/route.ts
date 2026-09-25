@@ -41,11 +41,15 @@ export async function GET(req: NextRequest) {
         sql`${jobs.direct_apply_url} IS NULL`
       )),
 
-    // Sticker Mule jobs
-    db.select({ title: jobs.title, score: job_scores.fit_score, seniority: job_scores.seniority_match, status: jobs.status })
-      .from(jobs)
-      .leftJoin(job_scores, eq(job_scores.job_id, jobs.id))
-      .where(sql`lower(${jobs.company_name}) like '%sticker mule%'`),
+    // Sticker Mule jobs + applications
+    db.execute(sql`
+      SELECT j.title, js.fit_score AS score, js.seniority_match AS seniority, j.status AS job_status,
+             a.id AS app_id, a.status AS app_status, a.sent_at, a.created_at AS app_created
+      FROM jobs j
+      LEFT JOIN job_scores js ON js.job_id = j.id
+      LEFT JOIN applications a ON a.job_id = j.id
+      WHERE lower(j.company_name) LIKE '%sticker mule%'
+    `),
 
     // Companies added in last 14 days
     db.select({ name: companies.name, ats_type: companies.ats_type, ats_board_token: companies.ats_board_token, created_at: companies.created_at })
