@@ -1,0 +1,62 @@
+import { db } from '@/lib/db'
+import { jobs, job_scores, companies, applications } from '@/lib/db/schema'
+import { eq, sql, and } from 'drizzle-orm'
+import { NextRequest, NextResponse } from 'next/server'
+
+// GET /api/cron/report — queue snapshot + stats (cron-secret only)
+export async function GET(req: NextRequest) {
+  const cronSecret = req.headers.get('x-cron-secret')
+  if (cronSecret !== process.env.CRON_SECRET) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  }
+
+  const [top, statusCounts, aggNoUrl, smJobs, newCos, appCounts] = await Promise.all([
+    // Top 20 queued
+    db.select({
+      title: jobs.title,
+      company: jobs.company_name,
+      source: jobs.source,
+      score: job_scores.fit_score,
+      seniority: job_scores.seniority_match,
+      eligible: job_scores.eligible_from_turkey,
+      apply_url: jobs.apply_url,
+      direct_url: jobs.direct_apply_url,
+    })
+    .from(jobs)
+    .leftJoin(job_scores, eq(job_scores.job_id, jobs.id))
+    .where(eq(jobs.status, 'queued'))
+    .orderBy(sql`${job_scores.fit_score} DESC NULLS LAST`)
+    .limit(20),
+
+    // Job status distribution
+    db.select({ status: jobs.status, cnt: sql<number>`count(*)` })
+      .from(jobs).groupBy(jobs.status),
+
+    // Aggregator jobs in queue with no direct URL (should be 0)
+    db.select({ cnt: sql<number>`count(*)` })
+      .from(jobs)
+      .where(and(
+        eq(jobs.status, 'queued'),
+        sql`${jobs.source} IN ('wwr','remoteok','remotive','himalayas')`,
+        sql`${jobs.direct_apply_url} IS NULL`
+      )),
+
+    // Sticker Mule jobs
+    db.select({ title: jobs.title, score: job_scores.fit_score, seniority: job_scores.seniority_match, status: jobs.status })
+      .from(jobs)
+      .leftJoin(job_scores, eq(job_scores.job_id, jobs.id))
+      .where(sql`lower(${jobs.company_name}) like '%sticker mule%'`),
+
+    // Companies added in last 14 days
+    db.select({ name: companies.name, ats_type: companies.ats_type, ats_board_token: companies.ats_board_token, created_at: companies.created_at })
+      .from(companies)
+      .where(sql`${companies.created_at} > NOW() - INTERVAL '14 days'`)
+      .orderBy(companies.created_at),
+
+    // Application status distribution
+    db.select({ status: applications.status, cnt: sql<number>`count(*)` })
+      .from(applications).groupBy(applications.status),
+  ])
+
+  return NextResponse.json({ top, statusCounts, aggNoUrl, smJobs, newCos, appCounts })
+}
