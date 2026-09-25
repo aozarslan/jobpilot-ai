@@ -81,6 +81,19 @@ function EligibleBadge({ eligible, evidence }: { eligible: string; evidence?: st
   return <Badge variant="warning">Turkey ?</Badge>
 }
 
+function buildLinkedInOutreach(companyName: string, roleTitle: string): {
+  recruiterSearchUrl: string
+  managerSearchUrl: string
+  connectionNote: string
+} {
+  const encCompany = encodeURIComponent(companyName)
+  const recruiterSearchUrl = `https://www.linkedin.com/search/results/people/?keywords=talent+acquisition+${encCompany}&origin=GLOBAL_SEARCH_HEADER`
+  const managerSearchUrl = `https://www.linkedin.com/search/results/people/?keywords=engineering+manager+${encCompany}&origin=GLOBAL_SEARCH_HEADER`
+  const note = `Hi! I'm Ali, a backend/full-stack engineer with 3+ years in Python, TypeScript & ML. Came across ${companyName}'s ${roleTitle.replace(/^[^:]+:\s*/, '').slice(0, 40)} role & would love to connect. Based in Istanbul, open to remote EOR/B2B.`
+  const connectionNote = note.length > 300 ? note.slice(0, 297) + '...' : note
+  return { recruiterSearchUrl, managerSearchUrl, connectionNote }
+}
+
 function ApplicationKitPanel({ kit, app, job }: {
   kit: AnswerKit
   app: { cover_letter: string; email_body: string } | undefined
@@ -173,6 +186,41 @@ function ApplicationKitPanel({ kit, app, job }: {
               </div>
             ))}
             {kitMsg && <p className="text-[10px] text-emerald-600">{kitMsg}</p>}
+          </div>
+
+          {/* LinkedIn outreach */}
+          <div className="space-y-2 pt-2 border-t border-zinc-100">
+            <p className="text-[10px] font-medium text-zinc-500">LinkedIn outreach</p>
+            {(() => {
+              const { recruiterSearchUrl, managerSearchUrl, connectionNote } = buildLinkedInOutreach(job.company_name, job.title)
+              return (
+                <div className="space-y-1.5">
+                  <div className="flex gap-2 text-[10px]">
+                    <a href={recruiterSearchUrl} target="_blank" rel="noopener noreferrer"
+                       className="text-blue-600 hover:underline flex items-center gap-0.5">
+                      <ExternalLink size={9} /> Find recruiter
+                    </a>
+                    <span className="text-zinc-300">·</span>
+                    <a href={managerSearchUrl} target="_blank" rel="noopener noreferrer"
+                       className="text-blue-600 hover:underline flex items-center gap-0.5">
+                      <ExternalLink size={9} /> Find eng manager
+                    </a>
+                  </div>
+                  <div className="flex items-start gap-2">
+                    <span className="flex-1 text-[10px] text-zinc-600 bg-zinc-50 rounded p-1.5 break-words">{connectionNote}</span>
+                    <button
+                      type="button"
+                      onClick={() => navigator.clipboard.writeText(connectionNote)}
+                      className="shrink-0 p-0.5 text-zinc-400 hover:text-zinc-700"
+                      title="Copy connection note"
+                    >
+                      <Copy size={10} />
+                    </button>
+                  </div>
+                  <p className="text-[9px] text-zinc-400">{connectionNote.length}/300 chars</p>
+                </div>
+              )
+            })()}
           </div>
 
           {/* Custom question */}
@@ -467,7 +515,33 @@ function JobCard({ job, answerKit }: { job: Job; answerKit: AnswerKit | null }) 
   )
 }
 
-export function DashboardClient({ jobs, counts, answerKit }: { jobs: Job[]; counts: Record<string, number>; answerKit: AnswerKit | null }) {
+interface FollowUp {
+  id: string
+  company_name: string
+  title: string
+  sent_at: string
+  status: string
+}
+
+interface RecentReply {
+  id: string
+  company_name: string
+  title: string
+  status: string
+  updated_at: string
+}
+
+export function DashboardClient({
+  jobs, counts, answerKit, followUps, recentReplies, weekApplied, totalApplied
+}: {
+  jobs: Job[]
+  counts: Record<string, number>
+  answerKit: AnswerKit | null
+  followUps?: FollowUp[]
+  recentReplies?: RecentReply[]
+  weekApplied?: number
+  totalApplied?: number
+}) {
   // Bug 4: hide aggregator jobs with no resolved direct apply URL
   const withApply = jobs.filter(job =>
     !AGGREGATOR_SOURCES.includes(job.source) || !!job.direct_apply_url
@@ -479,8 +553,48 @@ export function DashboardClient({ jobs, counts, answerKit }: { jobs: Job[]; coun
     <div className="max-w-3xl mx-auto py-8 px-6 space-y-6">
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-bold">Dashboard</h1>
-        <div className="text-xs text-zinc-400">{visibleJobs.length} in queue</div>
+        <div className="flex items-center gap-3">
+          <a href="/applied" className="text-xs text-blue-600 hover:underline">Applied history</a>
+          <a href="/companies" className="text-xs text-blue-600 hover:underline">Companies</a>
+          <div className="text-xs text-zinc-400">{visibleJobs.length} in queue</div>
+        </div>
       </div>
+
+      {/* Today: daily counters */}
+      <div className="rounded-lg border border-blue-100 bg-blue-50 px-4 py-3 text-xs text-blue-800 flex flex-wrap gap-4">
+        <span><strong>{weekApplied ?? 0}</strong> applied this week</span>
+        <span><strong>{totalApplied ?? 0}</strong> total applied</span>
+        <span><strong>{counts.replied ?? 0}</strong> replies</span>
+        <span><strong>{counts.interview ?? 0}</strong> interviews</span>
+      </div>
+
+      {/* Follow-ups due */}
+      {(followUps?.length ?? 0) > 0 && (
+        <div className="space-y-2">
+          <p className="text-xs font-semibold text-amber-700">Follow-ups due ({followUps!.length})</p>
+          {followUps!.map(f => (
+            <div key={f.id} className="flex items-center justify-between rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs">
+              <span className="font-medium text-zinc-700">{f.company_name}</span>
+              <span className="text-zinc-500 truncate mx-2 flex-1">{normalizeTitle(f.title)}</span>
+              <span className="text-amber-600 whitespace-nowrap">sent {new Date(f.sent_at).toLocaleDateString()}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Recent replies */}
+      {(recentReplies?.length ?? 0) > 0 && (
+        <div className="space-y-2">
+          <p className="text-xs font-semibold text-purple-700">Recent replies ({recentReplies!.length})</p>
+          {recentReplies!.map(r => (
+            <div key={r.id} className="flex items-center justify-between rounded-lg border border-purple-200 bg-purple-50 px-3 py-2 text-xs">
+              <span className="font-medium text-zinc-700">{r.company_name}</span>
+              <span className="text-zinc-500 truncate mx-2 flex-1">{normalizeTitle(r.title)}</span>
+              <span className="text-purple-600 capitalize whitespace-nowrap">{r.status}</span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Pipeline summary */}
       <div className="grid grid-cols-4 gap-3">

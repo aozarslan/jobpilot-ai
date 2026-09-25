@@ -405,6 +405,60 @@ const CANDIDATES: Candidate[] = [
   { name: 'Vite',               ats_type: 'ashby',      token: 'vitejs' },
   { name: 'Nx / Nrwl',         ats_type: 'lever',      token: 'nrwl' },
   { name: 'SST',                ats_type: 'ashby',      token: 'sst' },
+
+  // ─ Fully-distributed / remote-first known EMEA employers ─────────────
+  { name: 'Automattic',         ats_type: 'greenhouse', token: 'automattic' },
+  { name: 'Elastic',            ats_type: 'greenhouse', token: 'elastic' },  // already in DB but verify EMEA
+  { name: 'GitLab',             ats_type: 'greenhouse', token: 'gitlab' },
+  { name: 'Toptal',             ats_type: 'greenhouse', token: 'toptal' },
+  { name: 'Lemon.io',           ats_type: 'lever',      token: 'lemonio' },
+  { name: '1Password',          ats_type: 'greenhouse', token: '1password' },
+  { name: 'Mozilla',            ats_type: 'greenhouse', token: 'mozilla' },
+  { name: 'Wikimedia Foundation', ats_type: 'greenhouse', token: 'wikimedia' },
+  { name: 'Netlify',            ats_type: 'lever',      token: 'netlify' },   // lever variant
+  { name: 'Basecamp',           ats_type: 'greenhouse', token: 'basecamp' },  // HEY / Basecamp
+  { name: 'Buffer',             ats_type: 'greenhouse', token: 'buffer' },
+  { name: 'Doist',              ats_type: 'ashby',      token: 'doist' },     // Todoist / Twist
+  { name: 'Remote Technology',  ats_type: 'ashby',      token: 'remotetechnology' },
+  { name: 'Hopin',              ats_type: 'lever',      token: 'hopin' },
+  { name: 'Whereby',            ats_type: 'greenhouse', token: 'whereby' },
+  { name: 'Daily.co',           ats_type: 'greenhouse', token: 'daily' },
+  { name: 'Livekit',            ats_type: 'ashby',      token: 'livekit' },
+  { name: 'Agora',              ats_type: 'greenhouse', token: 'agora' },
+
+  // ─ Additional EU/EMEA fintechs ────────────────────────────────────────
+  { name: 'N26',                ats_type: 'greenhouse', token: 'n26', country: 'DE' },
+  { name: 'Bunq',               ats_type: 'greenhouse', token: 'bunq', country: 'NL' },
+  { name: 'Paysend',            ats_type: 'greenhouse', token: 'paysend', country: 'GB' },
+  { name: 'Currencycloud',      ats_type: 'greenhouse', token: 'currencycloud', country: 'GB' },
+  { name: 'Form3',              ats_type: 'greenhouse', token: 'form3', country: 'GB' },
+  { name: 'GoCardless',         ats_type: 'greenhouse', token: 'gocardless', country: 'GB' },
+  { name: 'Monese',             ats_type: 'lever',      token: 'monese', country: 'GB' },
+  { name: 'Soldo',              ats_type: 'greenhouse', token: 'soldo', country: 'GB' },
+  { name: 'Pleo',               ats_type: 'greenhouse', token: 'pleo', country: 'DK' },
+  { name: 'Ageras',             ats_type: 'greenhouse', token: 'ageras', country: 'DK' },
+  { name: 'Lunar',              ats_type: 'greenhouse', token: 'lunarway', country: 'DK' },
+
+  // ─ Turkish tech companies ─────────────────────────────────────────────
+  { name: 'Trendyol',           ats_type: 'greenhouse', token: 'trendyol', country: 'TR' },
+  { name: 'Hepsiburada',        ats_type: 'greenhouse', token: 'hepsiburada', country: 'TR' },
+  { name: 'Getir',              ats_type: 'greenhouse', token: 'getir', country: 'TR' },
+  { name: 'Insider',            ats_type: 'lever',      token: 'useinsider', country: 'TR' },
+  { name: 'Pozitron',           ats_type: 'lever',      token: 'pozitron', country: 'TR' },
+  { name: 'Foriba',             ats_type: 'lever',      token: 'foriba', country: 'TR' },
+  { name: 'Alotech',            ats_type: 'lever',      token: 'alotech', country: 'TR' },
+  { name: 'Logo Software',      ats_type: 'lever',      token: 'logoyazilim', country: 'TR' },
+  { name: 'Arcelik',            ats_type: 'greenhouse', token: 'arcelik', country: 'TR' },
+  { name: 'Peak',               ats_type: 'greenhouse', token: 'peakgames', country: 'TR' },
+  { name: 'Dream Games',        ats_type: 'greenhouse', token: 'dreamgames', country: 'TR' },
+  { name: 'Spyke Games',        ats_type: 'lever',      token: 'spykegames', country: 'TR' },
+  { name: 'Gram Games',         ats_type: 'lever',      token: 'gramgames', country: 'TR' },
+  { name: 'Kolektif House',     ats_type: 'lever',      token: 'kolektifhouse', country: 'TR' },
+  { name: 'Macellan',           ats_type: 'lever',      token: 'macellan', country: 'TR' },
+  { name: 'Softtech',           ats_type: 'lever',      token: 'softtech', country: 'TR' },
+  { name: 'Intertech',          ats_type: 'lever',      token: 'intertech', country: 'TR' },
+  { name: 'Mindbridge',         ats_type: 'lever',      token: 'mindbridge', country: 'TR' },
+  { name: 'Markamolo',          ats_type: 'lever',      token: 'markamolo', country: 'TR' },
 ]
 
 // Deduplicate by token
