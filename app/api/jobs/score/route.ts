@@ -1,5 +1,5 @@
 import { db } from '@/lib/db'
-import { profile, preferences, jobs, job_scores, logs } from '@/lib/db/schema'
+import { profile, preferences, jobs, job_scores, logs, applications } from '@/lib/db/schema'
 import { eq, inArray, sql, and, isNull, or } from 'drizzle-orm'
 import { getSession } from '@/lib/auth/session'
 import { NextRequest, NextResponse } from 'next/server'
@@ -27,7 +27,7 @@ export async function POST(req: NextRequest) {
 
   const body = await req.json().catch(() => ({}))
   const jobIds: string[] | undefined = body.jobIds
-  const isTestRun: boolean = body.testRun === true   // testRun: true → 20 jobs, verbose output
+  const isTestRun: boolean = body.testRun === true
   const TEST_LIMIT = 20
 
   if (!process.env.ANTHROPIC_API_KEY) {
@@ -47,7 +47,7 @@ export async function POST(req: NextRequest) {
     .from(logs)
     .where(and(eq(logs.event_type, 'score'), sql`created_at >= ${todayStart.toISOString()}`))
 
-  const spentToday = Number(todayTokens) * INPUT_COST_PER_TOKEN  // rough estimate (input-only is conservative)
+  const spentToday = Number(todayTokens) * INPUT_COST_PER_TOKEN
   if (spentToday >= DAILY_BUDGET_USD) {
     await db.insert(logs).values({
       event_type: 'score', source: 'claude', status: 'skipped',
@@ -66,7 +66,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, scored: 0, queued: 0, message: 'Budget too low for this run' })
   }
 
-  // ── Fetch profile ─────────────────────────────────────────────────────────
+  // ── Fetch profile + blacklist ─────────────────────────────────────────────
   const profileRows = await db.select().from(profile).limit(1)
   const profileData  = profileRows[0]
   if (!profileData) return NextResponse.json({ error: 'No profile found. Set up your profile first.' }, { status: 400 })
@@ -78,12 +78,30 @@ export async function POST(req: NextRequest) {
   const blacklist: string[] = prefsRows[0]?.blacklisted_companies ?? []
   const profileText = buildProfileText(profileData)
 
+  // ── Company cooldown: build set of recently-applied company names (90 days) ─
+  const ninetyDaysAgo = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000)
+  const cooldownRows = await db.execute(sql`
+    SELECT DISTINCT lower(j.company_name) AS company_name
+    FROM applications a
+    JOIN jobs j ON j.id = a.job_id
+    WHERE a.status IN ('sent', 'applied_via_ats', 'replied', 'interview')
+    AND a.sent_at >= ${ninetyDaysAgo.toISOString()}
+    UNION
+    SELECT DISTINCT lower(c.name) AS company_name
+    FROM applications a
+    JOIN companies c ON c.id = a.company_id
+    WHERE a.status IN ('sent', 'applied_via_ats', 'replied', 'interview')
+    AND a.sent_at >= ${ninetyDaysAgo.toISOString()}
+  `)
+  const cooldownCompanies = new Set<string>(
+    (cooldownRows as unknown as { company_name: string }[]).map(r => r.company_name)
+  )
+
   // ── Fetch candidate jobs ──────────────────────────────────────────────────
   let jobRows
   if (jobIds?.length) {
     jobRows = await db.select().from(jobs).where(inArray(jobs.id, jobIds)).limit(runLimit)
   } else {
-    // All new jobs, filter to pre-filter passing, prioritised: remote=yes first, then newest
     const newJobs = await db
       .select()
       .from(jobs)
@@ -92,7 +110,7 @@ export async function POST(req: NextRequest) {
         or(eq(jobs.remote_eligible, true), isNull(jobs.remote_eligible))
       ))
       .orderBy(sql`remote_eligible desc nulls last, posted_at desc nulls last`)
-      .limit(runLimit * 5) // over-fetch to account for pre-filter rejections
+      .limit(runLimit * 5)
 
     jobRows = newJobs.filter(j => passesPreFilter({
       title: j.title,
@@ -121,9 +139,17 @@ export async function POST(req: NextRequest) {
     await db.update(jobs).set({ status: 'scoring' }).where(eq(jobs.id, job.id))
 
     try {
+      // Blacklist check
       if (blacklist.some(b => job.company_name.toLowerCase().includes(b.toLowerCase()))) {
         await db.update(jobs).set({ status: 'skipped' }).where(eq(jobs.id, job.id))
         skippedJobIds.push(job.id)
+        continue
+      }
+
+      // Company cooldown check (90 days)
+      if (cooldownCompanies.has(job.company_name.toLowerCase())) {
+        await db.update(jobs).set({ status: 'same_company_hold' }).where(eq(jobs.id, job.id))
+        // Don't add to skippedJobIds — hold is different from skip
         continue
       }
 
@@ -134,7 +160,6 @@ export async function POST(req: NextRequest) {
       })
       totalTokens += result.tokens_used
 
-      // Persist canary flag on the job row itself
       if (result.ai_canary) {
         await db.update(jobs)
           .set({ ai_canary: result.ai_canary, canary_snippet: result.canary_snippet })
@@ -167,7 +192,8 @@ export async function POST(req: NextRequest) {
         },
       })
 
-      const shouldQueue = result.fit_score >= 65 && result.eligible_from_turkey !== 'no'
+      // Queue only if eligible=yes AND score ≥ 65 (no more queuing "unclear")
+      const shouldQueue = result.fit_score >= 65 && result.eligible_from_turkey === 'yes'
       const newStatus   = shouldQueue ? 'queued' : 'skipped'
       await db.update(jobs).set({ status: newStatus }).where(eq(jobs.id, job.id))
       if (!shouldQueue) skippedJobIds.push(job.id)
@@ -183,7 +209,6 @@ export async function POST(req: NextRequest) {
         })
       }
 
-      // Per-job budget check
       const costSoFar = totalTokens * INPUT_COST_PER_TOKEN
       if (spentToday + costSoFar >= DAILY_BUDGET_USD) break
 
@@ -201,7 +226,6 @@ export async function POST(req: NextRequest) {
 
   await archiveIneligibleApplications(db, skippedJobIds)
 
-  // Rough split: ~85% input, ~15% output of totalTokens
   const estimatedCost = (totalTokens * 0.85 * INPUT_COST_PER_TOKEN + totalTokens * 0.15 * OUTPUT_COST_PER_TOKEN).toFixed(4)
 
   await db.insert(logs).values({
@@ -219,4 +243,3 @@ export async function POST(req: NextRequest) {
     ...(isTestRun && errors.length > 0 && { errors }),
   })
 }
-

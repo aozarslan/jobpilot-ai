@@ -10,7 +10,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  const [top, statusCounts, aggNoUrl, smJobs, newCos, appCounts] = await Promise.all([
+  const [top, statusCounts, aggNoUrl, smJobs, newCos, appCounts, scoreDistribution, preFilterStats] = await Promise.all([
     // Top 20 queued
     db.select({
       title: jobs.title,
@@ -56,7 +56,29 @@ export async function GET(req: NextRequest) {
     // Application status distribution
     db.select({ status: applications.status, cnt: sql<number>`count(*)` })
       .from(applications).groupBy(applications.status),
+
+    // Score distribution histogram (10-point bands)
+    db.execute(sql`
+      SELECT
+        (fit_score / 10) * 10 AS band_start,
+        count(*) AS cnt
+      FROM job_scores
+      GROUP BY band_start
+      ORDER BY band_start DESC
+    `),
+
+    // Pre-filter stats: how many 'new' jobs pass the current pre-filter
+    db.execute(sql`
+      SELECT
+        count(*) AS total_new,
+        count(*) FILTER (WHERE remote_eligible = true) AS remote_yes,
+        count(*) FILTER (WHERE remote_eligible IS NULL) AS remote_unclear,
+        count(*) FILTER (WHERE source IN ('greenhouse','lever','ashby','workable','smartrecruiters','recruitee','teamtailor')) AS ats_source,
+        count(*) FILTER (WHERE source IN ('wwr','remoteok','remotive','himalayas')) AS agg_source
+      FROM jobs
+      WHERE status = 'new'
+    `),
   ])
 
-  return NextResponse.json({ top, statusCounts, aggNoUrl, smJobs, newCos, appCounts })
+  return NextResponse.json({ top, statusCounts, aggNoUrl, smJobs, newCos, appCounts, scoreDistribution, preFilterStats })
 }
