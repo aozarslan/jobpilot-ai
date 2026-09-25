@@ -1,37 +1,43 @@
 import { db } from '@/lib/db'
-import { jobs, job_scores, applications, profile, companies } from '@/lib/db/schema'
-import { eq, desc, sql } from 'drizzle-orm'
+import { jobs, job_scores, applications, profile } from '@/lib/db/schema'
+import { eq, sql } from 'drizzle-orm'
 import { DashboardClient } from './client'
 
 export const revalidate = 0
 
 export default async function DashboardPage() {
-  // Load queued jobs with company EMEA evidence
-  const jobRows = await db
-    .select({
-      id: jobs.id,
-      company_id: jobs.company_id,
-      company_name: jobs.company_name,
-      title: jobs.title,
-      location: jobs.location,
-      remote_eligible: jobs.remote_eligible,
-      apply_url: jobs.apply_url,
-      direct_apply_url: jobs.direct_apply_url,
-      source: jobs.source,
-      salary_min: jobs.salary_min,
-      salary_max: jobs.salary_max,
-      salary_currency: jobs.salary_currency,
-      description: jobs.description,
-      ai_canary: jobs.ai_canary,
-      canary_snippet: jobs.canary_snippet,
-      ingested_at: jobs.ingested_at,
-      hires_emea_evidence: companies.hires_emea_evidence,
-    })
-    .from(jobs)
-    .leftJoin(companies, eq(jobs.company_id, companies.id))
-    .where(eq(jobs.status, 'queued'))
-    .orderBy(desc(jobs.ingested_at))
-    .limit(50)
+  // Top 10 queued jobs: one per company, highest score first (score ≥ 50, eligible yes/likely)
+  type QueueRow = {
+    id: string; company_id: string | null; company_name: string; title: string; location: string | null
+    remote_eligible: boolean | null; apply_url: string | null; direct_apply_url: string | null; source: string | null
+    salary_min: number | null; salary_max: number | null; salary_currency: string
+    description: string | null; ai_canary: boolean | null; canary_snippet: string | null
+    ingested_at: Date | null; hires_emea_evidence: string | null
+  }
+  const rawQueueRows = await db.execute(sql`
+    SELECT sub.id, sub.company_id, sub.company_name, sub.title, sub.location,
+           sub.remote_eligible, sub.apply_url, sub.direct_apply_url, sub.source,
+           sub.salary_min, sub.salary_max, sub.salary_currency,
+           sub.description, sub.ai_canary, sub.canary_snippet,
+           sub.ingested_at, sub.hires_emea_evidence
+    FROM (
+      SELECT DISTINCT ON (lower(j.company_name))
+        j.id, j.company_id, j.company_name, j.title, j.location,
+        j.remote_eligible, j.apply_url, j.direct_apply_url, j.source,
+        j.salary_min, j.salary_max, j.salary_currency,
+        j.description, j.ai_canary, j.canary_snippet,
+        j.ingested_at, c.hires_emea_evidence,
+        js.fit_score
+      FROM jobs j
+      LEFT JOIN companies c ON j.company_id = c.id
+      LEFT JOIN job_scores js ON js.job_id = j.id
+      WHERE j.status = 'queued'
+      ORDER BY lower(j.company_name), js.fit_score DESC NULLS LAST
+    ) sub
+    ORDER BY sub.fit_score DESC NULLS LAST
+    LIMIT 10
+  `)
+  const jobRows = rawQueueRows as unknown as QueueRow[]
 
   // Load scores and applications for these jobs
   const jobIds = jobRows.map(j => j.id)

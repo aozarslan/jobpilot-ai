@@ -65,12 +65,12 @@ export async function POST(req: NextRequest) {
     const cooldownRows = await db.execute(sql`
       SELECT DISTINCT lower(j.company_name) AS company_name
       FROM applications a JOIN jobs j ON j.id = a.job_id
-      WHERE a.status IN ('sent', 'applied_via_ats', 'replied', 'interview')
+      WHERE a.status IN ('sent', 'applied_via_ats', 'replied', 'interview', 'review_manually')
       AND COALESCE(a.sent_at, a.created_at) >= ${ninetyDaysAgo.toISOString()}
       UNION
       SELECT DISTINCT lower(c.name) AS company_name
       FROM applications a JOIN companies c ON c.id = a.company_id
-      WHERE a.status IN ('sent', 'applied_via_ats', 'replied', 'interview')
+      WHERE a.status IN ('sent', 'applied_via_ats', 'replied', 'interview', 'review_manually')
       AND COALESCE(a.sent_at, a.created_at) >= ${ninetyDaysAgo.toISOString()}
     `)
     const cooldownCompanies = new Set<string>(
@@ -155,7 +155,7 @@ export async function POST(req: NextRequest) {
         },
       })
 
-      const shouldQueue = fitScore >= 60 && (eligible === 'yes' || eligible === 'likely')
+      const shouldQueue = fitScore >= 50 && (eligible === 'yes' || eligible === 'likely')
       const newStatus   = shouldQueue ? 'queued' : 'skipped'
       await db.update(jobs).set({ status: newStatus }).where(eq(jobs.id, jobId))
       if (!shouldQueue) skippedJobIds.push(jobId)

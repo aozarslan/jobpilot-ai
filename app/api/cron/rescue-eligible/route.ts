@@ -28,13 +28,13 @@ export async function POST(req: NextRequest) {
     SELECT DISTINCT lower(j.company_name) AS company_name
     FROM applications a
     JOIN jobs j ON j.id = a.job_id
-    WHERE a.status IN ('sent', 'applied_via_ats', 'replied', 'interview')
+    WHERE a.status IN ('sent', 'applied_via_ats', 'replied', 'interview', 'review_manually')
     AND COALESCE(a.sent_at, a.created_at) >= ${ninetyDaysAgo.toISOString()}
     UNION
     SELECT DISTINCT lower(c.name) AS company_name
     FROM applications a
     JOIN companies c ON c.id = a.company_id
-    WHERE a.status IN ('sent', 'applied_via_ats', 'replied', 'interview')
+    WHERE a.status IN ('sent', 'applied_via_ats', 'replied', 'interview', 'review_manually')
     AND COALESCE(a.sent_at, a.created_at) >= ${ninetyDaysAgo.toISOString()}
   `)
   const cooldown = new Set<string>(
@@ -60,7 +60,7 @@ export async function POST(req: NextRequest) {
     .where(sql`
       ${jobs.status} = 'skipped'
       AND ${job_scores.eligible_from_turkey} IN ('yes', 'likely')
-      AND ${job_scores.fit_score} >= 60
+      AND ${job_scores.fit_score} >= 50
     `)
 
   const rescued: Array<{ id: string; company: string; title: string; score: number; eligible: string; skipReason?: string }> = []

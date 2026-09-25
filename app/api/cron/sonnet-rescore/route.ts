@@ -110,7 +110,7 @@ export async function POST(req: NextRequest) {
     }).where(eq(job_scores.job_id, job.id))
 
     // Re-evaluate queue status with Sonnet score
-    const shouldQueue = newScore >= 60 && (eligible === 'yes' || eligible === 'likely')
+    const shouldQueue = newScore >= 50 && (eligible === 'yes' || eligible === 'likely')
     if (!shouldQueue) {
       await db.update(jobs).set({ status: 'skipped' }).where(eq(jobs.id, job.id))
     }

@@ -154,7 +154,7 @@ export async function POST(req: NextRequest) {
             tokens_used: scored.tokens_used,
           })
 
-          const shouldQueue = scored.fit_score >= 65 && scored.eligible_from_turkey !== 'no'
+          const shouldQueue = scored.fit_score >= 50 && scored.eligible_from_turkey === 'yes'
           await db.update(jobs).set({ status: shouldQueue ? 'queued' : 'skipped' }).where(eq(jobs.id, jobId))
 
           await db.insert(logs).values({

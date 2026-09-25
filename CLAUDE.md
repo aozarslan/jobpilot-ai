@@ -4,6 +4,9 @@
 
 Personal AI job-search assistant for **Ali Özarslan**, software engineer in Istanbul.
 
+## STATUS: MAINTENANCE MODE
+Feature development is complete. **Only bug fixes allowed.** Do not add features, refactor for its own sake, or propose speculative improvements.
+
 ## Goals
 - (1) Remote roles at foreign companies hiring from Turkey (EOR or B2B contractor, paid in USD/EUR)
 - (2) Well-paying Turkish tech companies
@@ -19,6 +22,56 @@ Personal AI job-search assistant for **Ali Özarslan**, software engineer in Ist
 - Hosting: Railway project `jobpilot`. Domain: `https://web-production-bdedc.up.railway.app`
 - Migrations run as Railway **pre-deploy command**: `node -e "require('./lib/db/migrate')"` — NO manual migration runs
 - Start command: `next start`
+- Tests: `npx vitest run` (26 tests in `tests/classify.test.ts`)
+
+## Architecture Overview
+```
+Daily pipeline:
+  cron-ingest (3am)  → POST /api/jobs/ingest        — fetch ATS boards per active company
+  cron-score (3:30am) → POST /api/jobs/score         — Haiku batch-score 'new' jobs
+  cron-send (*/5min) → POST /api/applications/send  — send max 1 draft email per run
+
+On-demand scoring paths:
+  POST /api/cron/batch-score     — submit Anthropic batch (async, check with GET)
+  POST /api/cron/sonnet-rescore  — Sonnet re-score top queued jobs
+  POST /api/cron/rescue-eligible — rescue skipped jobs that meet gate after rule changes
+
+Queue gate (score/batch-score/sonnet-rescore/rescue-eligible/manual):
+  fit_score >= 50 AND eligible_from_turkey IN ('yes', 'likely')
+
+Dashboard:
+  Top 10 queued jobs, DISTINCT ON company, ordered by fit_score DESC
+  Same-company cooldown handled via status='same_company_hold' (reclassify-queued)
+
+Company cooldown (90 days):
+  status IN ('sent','applied_via_ats','replied','interview','review_manually')
+  Uses COALESCE(sent_at, created_at)
+
+Eligibility states (job_scores.eligible_from_turkey):
+  yes     — explicit EMEA/Turkey/worldwide/EOR language in the posting
+  likely  — standalone Remote AND company.hires_emea=true (verify before applying)
+  unclear — not determinable from text
+  no      — region-restricted (US-only, LATAM, onsite non-Turkey, etc.)
+
+EMEA evidence (companies.hires_emea, companies.hires_emea_evidence):
+  Populated by POST /api/cron/scan-company-emea — scans ATS boards for EMEA signals
+```
+
+## Key Files
+- `lib/jobs/classify.ts` — pre-filter (ENGINEERING_RE, NON_ENG_RE, GEO_TITLE_RE), classifyRemoteEligibility
+- `lib/claude/score.ts` — buildScorePrompt, scoreJob (Haiku), 5-band rubric
+- `app/api/jobs/score/route.ts` — online scorer
+- `app/api/cron/batch-score/route.ts` — async Anthropic batch scorer
+- `app/api/cron/sonnet-rescore/route.ts` — Sonnet quality pass on top queued jobs
+- `app/api/cron/rescue-eligible/route.ts` — re-queue stuck eligible/scored jobs
+- `app/api/cron/reclassify-queued/route.ts` — enforce cooldown + pre-filter on queued jobs
+- `app/api/cron/scan-company-emea/route.ts` — update hires_emea evidence per company
+- `app/api/cron/report/route.ts` — diagnostic snapshot (queue, score distribution, top eligible)
+- `app/(app)/dashboard/page.tsx` — main UI (top 10 queue, today counters, follow-ups)
+- `app/(app)/applied/page.tsx` — application history with status dropdown
+- `app/(app)/jobs/add/page.tsx` — manual add with LinkedIn/Kariyer.net paste-to-extract
+- `lib/gmail/send.ts` — email send with CV attachment
+- `lib/db/schema.ts` — Drizzle schema (jobs, job_scores, companies, applications, profile, preferences, cv_versions, logs)
 
 ## Gmail OAuth
 - Scopes: exactly `gmail.send` + `gmail.readonly`
@@ -54,11 +107,12 @@ All use `curlimages/curl`, restart policy Never, vars `APP_URL` + `CRON_SECRET=$
 Jobs pass if ALL:
 1. `remote_eligible` is not explicitly `false`
 2. Engineering title (ENGINEERING_RE matches)
-3. Not excluded roles (NON_ENG_RE)
+3. Not excluded roles (NON_ENG_RE): includes DevRel, design engineer, AI tutor, RLHF trainer, annotation, forward-deployed
 4. Not too senior: no Staff/Principal/Lead/Head of/Director/VP/Manager/Chief/Architect
-5. Posted within last 30 days (if date exists)
+5. Not geo-restricted title (GEO_TITLE_RE): US/UK/Germany/France/Colombia/Brazil/Mexico/Argentina/Chile/India-only
+6. Posted within last 30 days (if date exists)
 
-Eligibility: Istanbul/Turkey onsite or hybrid → eligible; standalone "Remote" → eligible; single-country remote outside Turkey, US-only, North America/Americas/LATAM/APAC-only → NOT eligible.
+Eligibility: Istanbul/Turkey onsite or hybrid → eligible; standalone "Remote" → `null` (unclear); single-country remote outside Turkey, US-only, North America/Americas/LATAM/APAC-only → NOT eligible.
 
 ## Waiting & Deploys
 - **No fixed `sleep` >10 s** — use polling loops (max 5 min, 10-s interval) or background tasks
@@ -73,9 +127,12 @@ Eligibility: Istanbul/Turkey onsite or hybrid → eligible; standalone "Remote" 
 - Drafts/CVs use only facts from the designed CV — never invent experience, numbers, dates or employment-type labels
 - Batch Railway deploys/vars/cron config changes; ask before deleting services or data
 - Commit after each completed step; **do NOT push** unless asked
+- **MAINTENANCE MODE**: no new features — bug fixes only
 
-## Data State (last known)
-~7,500 jobs, 206 companies (118 active), ~664 `remote_eligible=yes`, ~322 pass pre-filter, ~74 Turkish-company jobs. Company matching scripts (`fix-company-names.ts`, `reclassify-backfill.ts`) have been written.
+## Data State (as of 2026-09-25)
+~12,400 jobs total, 389 skipped, 1 queued (Canonical score=62), ~209 companies (active).
+Queue gate: fit_score >= 50 AND eligible IN (yes, likely), top 10 one-per-company.
+Total Anthropic spend to date: ~$0.149 of $5 credit.
 
 ## Scripts
 - `tsx --env-file=.env.local scripts/generate-cv-global.ts` — regenerate global ATS PDF, store in DB (unapproved)

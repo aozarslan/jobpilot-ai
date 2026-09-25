@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -8,6 +8,47 @@ import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 
 type Step = 'form' | 'needs_paste' | 'done'
+
+// Heuristic extractor for LinkedIn and Kariyer.net copy-paste formats.
+// Returns partial fields; caller keeps whatever the user already typed.
+function extractFromPastedText(text: string): { title?: string; company?: string; location?: string } {
+  const lines = text.split('\n').map(l => l.trim()).filter(Boolean)
+  if (lines.length < 2) return {}
+
+  // LinkedIn format:
+  //   Line 0: "Job title"
+  //   Line 1: "Company · City, Country · Remote" or "Company · City, Country"
+  const linkedInSep = lines[1]?.includes('·')
+  if (linkedInSep) {
+    const parts = lines[1].split('·').map(p => p.trim()).filter(Boolean)
+    return {
+      title: lines[0],
+      company: parts[0] ?? undefined,
+      location: parts[1] ?? undefined,
+    }
+  }
+
+  // Kariyer.net format (TR):
+  //   Line 0: "Job Title - Company" or "Job Title | Company"
+  //   Line 1: "City" or "City, TR"
+  const titleCompanySep = lines[0]?.match(/^(.+?)\s*[-|]\s*(.+)$/)
+  if (titleCompanySep) {
+    return {
+      title: titleCompanySep[1].trim(),
+      company: titleCompanySep[2].trim(),
+      location: lines[1],
+    }
+  }
+
+  // Fallback: first line is title, try to find company from "at Company" pattern
+  const atMatch = lines[0]?.match(/^(.+?)\s+at\s+(.+)$/i)
+  if (atMatch) {
+    return { title: atMatch[1].trim(), company: atMatch[2].trim() }
+  }
+
+  // Last resort: first line is title
+  return { title: lines[0] }
+}
 
 export default function AddJobPage() {
   const router = useRouter()
@@ -20,10 +61,27 @@ export default function AddJobPage() {
   const [pasteReason, setPasteReason] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [extracted, setExtracted] = useState(false)
   const [result, setResult] = useState<null | {
     jobId: string; title: string; fit_score: number | null
     ai_canary: boolean; canary_snippet: string | null; eligible_from_turkey: string | null
   }>(null)
+  const extractedRef = useRef(false)
+
+  function handleTextChange(text: string) {
+    setJobText(text)
+    // Auto-extract fields on first paste of substantial text (>100 chars)
+    if (!extractedRef.current && text.length > 100) {
+      const fields = extractFromPastedText(text)
+      if (fields.title   && !title)   setTitle(fields.title)
+      if (fields.company && !company) setCompany(fields.company)
+      if (fields.location && !location) setLocation(fields.location)
+      if (fields.title || fields.company) {
+        extractedRef.current = true
+        setExtracted(true)
+      }
+    }
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
@@ -76,7 +134,10 @@ export default function AddJobPage() {
         </div>
         <div className="flex gap-3">
           <Button onClick={() => router.push('/jobs?status=queued')} size="sm">View jobs</Button>
-          <Button variant="outline" size="sm" onClick={() => { setStep('form'); setResult(null); setUrl(''); setJobText(''); setCompany(''); setLocation(''); setTitle('') }}>
+          <Button variant="outline" size="sm" onClick={() => {
+            setStep('form'); setResult(null); setUrl(''); setJobText(''); setCompany(''); setLocation(''); setTitle('')
+            setExtracted(false); extractedRef.current = false
+          }}>
             Add another
           </Button>
         </div>
@@ -96,17 +157,22 @@ export default function AddJobPage() {
 
       <form onSubmit={submit} className="space-y-4">
         <div className="space-y-1.5">
-          <Label htmlFor="url">Job URL <span className="text-zinc-400 font-normal">(optional)</span></Label>
+          <Label htmlFor="url">Job URL <span className="text-zinc-400 font-normal">(optional — LinkedIn/Kariyer.net will ask you to paste)</span></Label>
           <Input id="url" placeholder="https://boards.greenhouse.io/company/jobs/123" value={url}
             onChange={e => setUrl(e.target.value)} disabled={step === 'needs_paste'} />
         </div>
 
         <div className="space-y-1.5">
-          <Label htmlFor="text">
-            Job description text {step === 'needs_paste' ? <span className="text-red-500">*</span> : <span className="text-zinc-400 font-normal">(or paste here directly)</span>}
-          </Label>
-          <Textarea id="text" placeholder="Paste the full job description here..." value={jobText}
-            onChange={e => setJobText(e.target.value)} rows={8}
+          <div className="flex items-center justify-between">
+            <Label htmlFor="text">
+              Job description text {step === 'needs_paste' ? <span className="text-red-500">*</span> : <span className="text-zinc-400 font-normal">(paste LinkedIn / Kariyer.net posting here)</span>}
+            </Label>
+            {extracted && (
+              <span className="text-xs text-emerald-600">✓ Fields auto-extracted</span>
+            )}
+          </div>
+          <Textarea id="text" placeholder="Paste the full job description here — title, company and location will be auto-extracted…" value={jobText}
+            onChange={e => handleTextChange(e.target.value)} rows={8}
             className={step === 'needs_paste' ? 'border-amber-300' : ''} />
         </div>
 
