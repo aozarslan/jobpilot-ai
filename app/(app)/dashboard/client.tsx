@@ -15,6 +15,18 @@ import {
 
 const AGGREGATOR_SOURCES = ['wwr', 'remoteok', 'remotive', 'himalayas']
 
+interface AnswerKit {
+  github_url: string
+  linkedin_url: string
+  location_timezone: string
+  work_authorization: string
+  heard_about: string
+  proud_project: string
+  notice_period: string
+  salary_expectations: string
+  portfolio_url: string
+}
+
 interface Job {
   id: string; company_name: string; title: string; location: string
   remote_eligible: boolean | null; apply_url: string | null; direct_apply_url: string | null; source: string
@@ -63,7 +75,134 @@ function EligibleBadge({ eligible }: { eligible: string }) {
   return <Badge variant="warning">Turkey ?</Badge>
 }
 
-function JobCard({ job }: { job: Job }) {
+function ApplicationKitPanel({ kit, app, job }: {
+  kit: AnswerKit
+  app: { cover_letter: string; email_body: string } | undefined
+  job: { title: string; company_name: string }
+}) {
+  const [open, setOpen] = useState(false)
+  const [question, setQuestion] = useState('')
+  const [drafting, setDrafting] = useState(false)
+  const [draftedAnswer, setDraftedAnswer] = useState('')
+  const [kitMsg, setKitMsg] = useState('')
+
+  function copyKit(text: string, label: string) {
+    navigator.clipboard.writeText(text).then(() => {
+      setKitMsg(`${label} copied!`)
+      setTimeout(() => setKitMsg(''), 2000)
+    })
+  }
+
+  async function draftAnswer() {
+    if (!question.trim()) return
+    setDrafting(true)
+    setKitMsg('')
+    try {
+      const res = await fetch('/api/applications/custom-answer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question, jobTitle: job.title, jobCompany: job.company_name }),
+      })
+      const data = await res.json()
+      if (data.answer) setDraftedAnswer(data.answer)
+      else setKitMsg(data.error ?? 'Draft failed')
+    } catch (err) {
+      setKitMsg((err as Error).message ?? 'Draft failed')
+    } finally {
+      setDrafting(false)
+    }
+  }
+
+  const items: { label: string; value: string }[] = [
+    { label: 'Location / TZ',    value: kit.location_timezone },
+    { label: 'Work auth',        value: kit.work_authorization },
+    { label: 'How heard',        value: kit.heard_about },
+    { label: 'GitHub',           value: kit.github_url },
+    { label: 'LinkedIn',         value: kit.linkedin_url },
+    { label: 'Portfolio',        value: kit.portfolio_url },
+    { label: 'Proud project',    value: kit.proud_project },
+    { label: 'Notice period',    value: kit.notice_period },
+    { label: 'Salary expect.',   value: kit.salary_expectations },
+    ...(app?.cover_letter ? [{ label: 'Cover letter', value: app.cover_letter }] : []),
+  ].filter(i => i.value.trim())
+
+  return (
+    <div className="border border-zinc-200 rounded-lg text-xs">
+      <button
+        type="button"
+        onClick={() => setOpen(o => !o)}
+        className="w-full flex items-center justify-between px-3 py-2 text-xs font-medium text-zinc-500 hover:bg-zinc-50 rounded-lg"
+      >
+        <span>Application kit</span>
+        {open ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+      </button>
+      {open && (
+        <div className="px-3 pb-3 space-y-3 border-t border-zinc-100">
+          {/* Answer rows */}
+          <div className="space-y-1.5 mt-2">
+            {items.map(({ label, value }) => (
+              <div key={label} className="flex items-start gap-2">
+                <span className="text-[10px] text-zinc-400 w-24 shrink-0 pt-0.5">{label}</span>
+                <span className="flex-1 text-zinc-700 line-clamp-2 break-all">{value}</span>
+                <button
+                  type="button"
+                  onClick={() => copyKit(value, label)}
+                  className="shrink-0 p-0.5 text-zinc-400 hover:text-zinc-700"
+                  title={`Copy ${label}`}
+                >
+                  <Copy size={10} />
+                </button>
+              </div>
+            ))}
+            {kitMsg && <p className="text-[10px] text-emerald-600">{kitMsg}</p>}
+          </div>
+
+          {/* Custom question */}
+          <div className="space-y-2 pt-2 border-t border-zinc-100">
+            <p className="text-[10px] font-medium text-zinc-500">Custom question</p>
+            <Textarea
+              value={question}
+              onChange={e => setQuestion(e.target.value)}
+              placeholder="Paste a form question here…"
+              className="min-h-[52px] text-xs"
+            />
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 text-xs"
+                onClick={draftAnswer}
+                disabled={drafting || !question.trim()}
+              >
+                {drafting ? <Loader2 size={12} className="animate-spin" /> : <Wand2 size={12} />}
+                Draft
+              </Button>
+              {draftedAnswer && (
+                <button
+                  type="button"
+                  onClick={() => copyKit(draftedAnswer, 'Answer')}
+                  className="text-[10px] text-zinc-400 hover:text-zinc-700 flex items-center gap-1"
+                >
+                  <Copy size={9} /> Copy
+                </button>
+              )}
+            </div>
+            {draftedAnswer && (
+              <Textarea
+                value={draftedAnswer}
+                onChange={e => setDraftedAnswer(e.target.value)}
+                className="min-h-[72px] text-xs"
+              />
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function JobCard({ job, answerKit }: { job: Job; answerKit: AnswerKit | null }) {
   const router = useRouter()
   const score = job.job_scores?.[0]
   const app = job.applications?.[0]
@@ -220,6 +359,11 @@ function JobCard({ job }: { job: Job }) {
             </div>
           )}
 
+          {/* Application kit */}
+          {answerKit && (
+            <ApplicationKitPanel kit={answerKit} app={app} job={job} />
+          )}
+
           {/* Draft section */}
           {!app && (
             <Button onClick={draft} disabled={drafting} size="sm" variant="outline">
@@ -296,7 +440,7 @@ function JobCard({ job }: { job: Job }) {
   )
 }
 
-export function DashboardClient({ jobs, counts }: { jobs: Job[]; counts: Record<string, number> }) {
+export function DashboardClient({ jobs, counts, answerKit }: { jobs: Job[]; counts: Record<string, number>; answerKit: AnswerKit | null }) {
   // Bug 4: hide aggregator jobs with no resolved direct apply URL
   const withApply = jobs.filter(job =>
     !AGGREGATOR_SOURCES.includes(job.source) || !!job.direct_apply_url
@@ -336,7 +480,7 @@ export function DashboardClient({ jobs, counts }: { jobs: Job[]; counts: Record<
         <div className="space-y-3">
           {visibleJobs
             .sort((a, b) => (b.job_scores?.[0]?.fit_score ?? 0) - (a.job_scores?.[0]?.fit_score ?? 0))
-            .map(job => <JobCard key={job.id} job={job} />)}
+            .map(job => <JobCard key={job.id} job={job} answerKit={answerKit} />)}
         </div>
       )}
     </div>

@@ -24,6 +24,7 @@ export const profile = pgTable('profile', {
   languages:        jsonb('languages').$type<Record<string, unknown>[]>(),
   certifications:   jsonb('certifications').$type<Record<string, unknown>[]>(),
   raw_cv_text:      text('raw_cv_text'),
+  answer_bank:      jsonb('answer_bank').$type<Record<string, string>>(),
   updated_at:       timestamp('updated_at').defaultNow(),
 })
 

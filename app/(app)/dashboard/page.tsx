@@ -1,5 +1,5 @@
 import { db } from '@/lib/db'
-import { jobs, job_scores, applications } from '@/lib/db/schema'
+import { jobs, job_scores, applications, profile } from '@/lib/db/schema'
 import { eq, desc, sql } from 'drizzle-orm'
 import { DashboardClient } from './client'
 
@@ -41,15 +41,34 @@ export default async function DashboardPage() {
     applications: appMap.get(j.id) ?? [],
   }))
 
-  // Load pipeline counts
-  const [jobCountRows, appCountRows] = await Promise.all([
+  // Load pipeline counts + profile answer bank
+  const [jobCountRows, appCountRows, profileRows] = await Promise.all([
     db.select({ status: jobs.status, count: sql<number>`count(*)` }).from(jobs).groupBy(jobs.status),
     db.select({ status: applications.status, count: sql<number>`count(*)` }).from(applications).groupBy(applications.status),
+    db.select({
+      github_url:   profile.github_url,
+      linkedin_url: profile.linkedin_url,
+      answer_bank:  profile.answer_bank,
+    }).from(profile).limit(1),
   ])
 
   const counts: Record<string, number> = {}
   for (const r of jobCountRows) if (r.status) counts[r.status] = Number(r.count)
   for (const r of appCountRows) if (r.status) counts[r.status] = Number(r.count)
 
-  return <DashboardClient jobs={enrichedJobs as Parameters<typeof DashboardClient>[0]['jobs']} counts={counts} />
+  const p = profileRows[0]
+  const ab = (p?.answer_bank ?? {}) as Record<string, string>
+  const answerKit = p ? {
+    github_url:          p.github_url          ?? '',
+    linkedin_url:        p.linkedin_url         ?? '',
+    location_timezone:   ab.location_timezone   ?? '',
+    work_authorization:  ab.work_authorization  ?? '',
+    heard_about:         ab.heard_about         ?? '',
+    proud_project:       ab.proud_project       ?? '',
+    notice_period:       ab.notice_period       ?? '',
+    salary_expectations: ab.salary_expectations ?? '',
+    portfolio_url:       ab.portfolio_url       ?? '',
+  } : null
+
+  return <DashboardClient jobs={enrichedJobs as Parameters<typeof DashboardClient>[0]['jobs']} counts={counts} answerKit={answerKit} />
 }

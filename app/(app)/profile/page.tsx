@@ -19,12 +19,33 @@ interface CvVersion {
   variant: string; version: number; approved: boolean; filename: string; created_at: string
 }
 
+interface AnswerBank {
+  location_timezone: string
+  work_authorization: string
+  heard_about: string
+  proud_project: string
+  notice_period: string
+  salary_expectations: string
+  portfolio_url: string
+}
+
 interface Profile {
   full_name: string; title: string; email: string; phone: string; location: string
   linkedin_url: string; github_url: string; summary: string
   skills: Skill; experience: Experience[]; projects: Project[]
   education: Education[]; languages: Language[]; certifications: { name: string; issuer: string; year: number | null }[]
   raw_cv_text: string; cv_pdf_url: string
+  answer_bank: AnswerBank
+}
+
+const EMPTY_ANSWER_BANK: AnswerBank = {
+  location_timezone: 'Istanbul, Türkiye (UTC+3)',
+  work_authorization: 'Based in Turkey; open to contractor (B2B) or EOR employment',
+  heard_about: '',
+  proud_project: '',
+  notice_period: '',
+  salary_expectations: '',
+  portfolio_url: '',
 }
 
 const EMPTY_PROFILE: Profile = {
@@ -33,6 +54,7 @@ const EMPTY_PROFILE: Profile = {
   skills: { languages: [], backend: [], frontend: [], ai_ml: [], databases: [], devops: [] },
   experience: [], projects: [], education: [], languages: [], certifications: [],
   raw_cv_text: '', cv_pdf_url: '',
+  answer_bank: { ...EMPTY_ANSWER_BANK },
 }
 
 function TagInput({ tags, onChange }: { tags: string[]; onChange: (t: string[]) => void }) {
@@ -83,7 +105,11 @@ export default function ProfilePage() {
     ])
     const profileData = await profileRes.json()
     const cvData = await cvRes.json().catch(() => ({ versions: [] }))
-    if (profileData.profile) setProfile({ ...EMPTY_PROFILE, ...profileData.profile })
+    if (profileData.profile) setProfile({
+    ...EMPTY_PROFILE,
+    ...profileData.profile,
+    answer_bank: { ...EMPTY_ANSWER_BANK, ...(profileData.profile.answer_bank ?? {}) },
+  })
     if (cvData.versions) setCvVersions(cvData.versions)
     setLoading(false)
   }, [])
@@ -335,6 +361,41 @@ export default function ProfilePage() {
               <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0" onClick={() => set('languages', profile.languages.filter((_, j) => j !== i))}>
                 <X size={12} />
               </Button>
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+
+      {/* Answer Bank */}
+      <Card>
+        <CardHeader><CardTitle>Answer Bank</CardTitle></CardHeader>
+        <CardContent className="space-y-4">
+          <p className="text-xs text-zinc-500">Pre-approved answers for common ATS form questions. Copy buttons appear on each job card.</p>
+          {([
+            ['location_timezone',  'Location / Timezone',     'Istanbul, Türkiye (UTC+3)'],
+            ['work_authorization', 'Work Authorization',       'Based in Turkey; open to contractor (B2B) or EOR employment'],
+            ['heard_about',        'How did you hear about us?', 'e.g. LinkedIn, company blog, a referral…'],
+            ['proud_project',      'Project you\'re proud of',  'Describe a project highlight…'],
+            ['notice_period',      'Notice Period',             'e.g. 2 weeks'],
+            ['salary_expectations','Salary Expectations',       'Leave blank to fill manually'],
+            ['portfolio_url',      'Portfolio / Personal Site', 'https://…'],
+          ] as [keyof AnswerBank, string, string][]).map(([key, label, placeholder]) => (
+            <div key={key} className="space-y-1">
+              <Label>{label}</Label>
+              {key === 'heard_about' || key === 'proud_project' ? (
+                <Textarea
+                  value={profile.answer_bank[key]}
+                  onChange={e => set('answer_bank', { ...profile.answer_bank, [key]: e.target.value })}
+                  placeholder={placeholder}
+                  className="min-h-[60px] text-xs"
+                />
+              ) : (
+                <Input
+                  value={profile.answer_bank[key]}
+                  onChange={e => set('answer_bank', { ...profile.answer_bank, [key]: e.target.value })}
+                  placeholder={placeholder}
+                />
+              )}
             </div>
           ))}
         </CardContent>
