@@ -99,7 +99,7 @@ All use `curlimages/curl`, restart policy Never, vars `APP_URL` + `CRON_SECRET=$
 
 ## Middleware Route Categories
 - **Public**: `/`, `/privacy`, `/login`, login/logout API, `/api/health`, `/api/ping`, `/api/gmail/callback`, `/_next/*`, `/favicon*`
-- **Cron-secret only** (`x-cron-secret` header, constant-time compare): `/api/jobs/ingest`, `/api/jobs/score`, `/api/applications/send`, `/api/cron/*`
+- **Cron-secret only** (`x-cron-secret` header, constant-time compare): `/api/jobs/ingest`, `/api/jobs/score`, `/api/applications/send`, `/api/cron/*`, `/api/apply/*`
 - **Session + cron secret**: `/api/internal/*`
 - **Session required**: everything else
 
@@ -134,6 +134,16 @@ Eligibility: Istanbul/Turkey onsite or hybrid → eligible; standalone "Remote" 
 Queue gate: fit_score >= 50 AND eligible IN (yes, likely), top 10 one-per-company.
 Total Anthropic spend to date: ~$0.149 of $5 credit.
 
+## Apply Assistant (local tool)
+- `npm run apply` — runs `scripts/apply.ts` with tsx
+- Talks to Railway API using CRON_SECRET from .env.local
+- Persistent browser profile: `.apply-profile/` (gitignored)
+- Screenshots: `apply-screenshots/` (gitignored)
+- New endpoints: GET /api/apply/queue, GET /api/apply/cv, POST /api/apply/mark-applied, PATCH /api/apply/answer-bank
+- DB: applications.ats_form_data jsonb (migration 0012)
+- Hard rules: never submit, never solve CAPTCHA, always headed
+- Middleware: /api/apply/* uses cron-secret-only auth
+
 ## Scripts
 - `tsx --env-file=.env.local scripts/generate-cv-global.ts` — regenerate global ATS PDF, store in DB (unapproved)
 - `tsx --env-file=.env.local scripts/fix-company-names.ts` — fix garbled company names + backfill company_id
@@ -141,3 +151,4 @@ Total Anthropic spend to date: ~$0.149 of $5 credit.
 - `tsx --env-file=.env.local scripts/turkish-stats.ts` — report Turkish-company jobs passing pre-filter
 - `tsx --env-file=.env.local scripts/store-cv-tr.ts` — store TR CV in DB
 - `tsx --env-file=.env.local scripts/seed-profile.ts` — seed profile from designed CV data
+- `tsx --env-file=.env.local scripts/seed-answer-bank.ts` — seed default answer bank entries (idempotent)
