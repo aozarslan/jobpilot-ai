@@ -126,6 +126,7 @@ export const applications = pgTable('applications', {
   follow_up_sent:     boolean('follow_up_sent').default(false),
   source:             text('source').default('job'),   // 'job' | 'speculative'
   company_id:         uuid('company_id').references(() => companies.id),
+  ats_form_data:      jsonb('ats_form_data').$type<Record<string, string>>(),
   created_at:         timestamp('created_at').defaultNow(),
   updated_at:         timestamp('updated_at').defaultNow(),
 })

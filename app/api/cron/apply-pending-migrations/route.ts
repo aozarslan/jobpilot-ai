@@ -42,5 +42,13 @@ export async function POST(req: NextRequest) {
     results.push(`scored_by: ${e}`)
   }
 
+  // 0012: ats_form_data column on applications
+  try {
+    await db.execute(sql`ALTER TABLE "applications" ADD COLUMN IF NOT EXISTS "ats_form_data" jsonb`)
+    results.push('ats_form_data: ok')
+  } catch (e) {
+    results.push(`ats_form_data: ${e}`)
+  }
+
   return NextResponse.json({ ok: true, results })
 }
