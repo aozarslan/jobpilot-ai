@@ -1,6 +1,6 @@
 import { db } from '@/lib/db'
 import { applications, companies, jobs, job_scores, profile } from '@/lib/db/schema'
-import { eq, inArray, desc, and, gte, notInArray, sql } from 'drizzle-orm'
+import { eq, inArray, desc, and, notInArray, sql, gte } from 'drizzle-orm'
 import { NextRequest, NextResponse } from 'next/server'
 import { cronSecretValid } from '@/lib/auth/cron-secret'
 
@@ -40,15 +40,15 @@ export async function GET(req: NextRequest) {
   const ninetyDaysAgo = new Date()
   ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90)
 
-  const recentlyAppliedApps = await db
-    .select({ company_id: applications.company_id })
-    .from(applications)
-    .where(
-      and(
-        inArray(applications.status, ['sent', 'applied_via_ats', 'replied', 'interview', 'review_manually']),
-        gte(applications.sent_at, ninetyDaysAgo)
-      )
-    )
+  const recentlyAppliedRows = await db.execute(sql`
+    SELECT DISTINCT a.company_id
+    FROM applications a
+    JOIN jobs j ON j.id = a.job_id
+    WHERE a.status IN ('sent', 'applied_via_ats', 'replied', 'interview', 'review_manually')
+    AND COALESCE(a.sent_at, a.created_at) >= ${ninetyDaysAgo.toISOString()}
+    AND a.company_id IS NOT NULL
+  `)
+  const recentlyAppliedApps = recentlyAppliedRows as unknown as { company_id: string }[]
 
   const excludedCompanyIds = recentlyAppliedApps
     .map(a => a.company_id)
@@ -83,7 +83,7 @@ export async function GET(req: NextRequest) {
       and(
         gte(job_scores.fit_score, 50),
         inArray(job_scores.eligible_from_turkey, ['yes', 'likely']),
-        inArray(jobs.status, ['new', 'scored']),
+        inArray(jobs.status, ['queued']),
         excludedCompanyIds.length > 0
           ? notInArray(jobs.company_id, excludedCompanyIds)
           : sql`true`
