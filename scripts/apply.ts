@@ -1,0 +1,244 @@
+#!/usr/bin/env tsx
+/**
+ * Apply Assistant — local ATS form-filler.
+ * Usage: npm run apply
+ *
+ * Requires .env.local with:
+ *   APP_URL=https://web-production-bdedc.up.railway.app
+ *   CRON_SECRET=<your secret>
+ */
+import * as fs from 'fs'
+import * as path from 'path'
+import { getBrowser, takeScreenshot, PROFILE_DIR } from '../lib/apply/browser'
+import {
+  getQueue,
+  getCV,
+  markApplied,
+  saveAnswerBank,
+} from '../lib/apply/api-client'
+import { askConfirm, askReviewAction } from '../lib/apply/ask'
+import { GreenhouseAdapter } from '../lib/apply/adapters/greenhouse'
+import { AshbyAdapter } from '../lib/apply/adapters/ashby'
+import { LeverAdapter } from '../lib/apply/adapters/lever'
+import { WorkableAdapter } from '../lib/apply/adapters/workable'
+import { SmartRecruitersAdapter } from '../lib/apply/adapters/smartrecruiters'
+import { printApplicationKit } from '../lib/apply/filler'
+import type { BaseAdapter } from '../lib/apply/adapters/base'
+
+// ── Pre-flight checks ─────────────────────────────────────────────────────────
+
+if (!process.env.CRON_SECRET) {
+  process.stderr.write('ERROR: CRON_SECRET is not set in .env.local\n')
+  process.exit(1)
+}
+if (!process.env.APP_URL) {
+  process.stderr.write('ERROR: APP_URL is not set in .env.local\n')
+  process.exit(1)
+}
+
+// ── Adapters ──────────────────────────────────────────────────────────────────
+
+const ADAPTERS: BaseAdapter[] = [
+  new GreenhouseAdapter(),
+  new AshbyAdapter(),
+  new LeverAdapter(),
+  new WorkableAdapter(),
+  new SmartRecruitersAdapter(),
+]
+
+function detectAdapter(url: string): BaseAdapter | null {
+  for (const adapter of ADAPTERS) {
+    if (adapter.matches(url)) return adapter
+  }
+  return null
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+function printFillSummary(result: {
+  filled: Array<{ label: string; value: string; source: string }>
+  asked: Array<{ label: string; value: string; source: string }>
+  skipped: Array<{ label: string; reason: string }>
+}): void {
+  const profileFilled = result.filled.filter(f => f.source === 'profile')
+  const abFilled = result.filled.filter(f => f.source === 'answer_bank')
+  const generated = result.filled.filter(f => f.source === 'generated')
+
+  if (profileFilled.length > 0) {
+    process.stdout.write(`\n  ✓ Filled from profile: ${profileFilled.map(f => f.label).join(', ')}\n`)
+  }
+  if (abFilled.length > 0) {
+    process.stdout.write(`  ✓ From answer bank: ${abFilled.map(f => f.label).join(', ')}\n`)
+  }
+  for (const f of generated) {
+    process.stdout.write(`  ✓ Generated: ${f.label}\n`)
+  }
+  for (const f of result.asked) {
+    process.stdout.write(`  ? Asked you: ${f.label} → ${f.value.slice(0, 60)}\n`)
+  }
+  for (const s of result.skipped) {
+    process.stdout.write(`  - Skipped: ${s.label} (${s.reason})\n`)
+  }
+}
+
+// ── Main ──────────────────────────────────────────────────────────────────────
+
+async function main(): Promise<void> {
+  process.stdout.write('Apply Assistant starting...\n')
+
+  // Fetch queue + profile
+  process.stdout.write('Fetching queue from API...\n')
+  const { jobs, profile } = await getQueue()
+
+  if (jobs.length === 0) {
+    process.stdout.write('Queue is empty — nothing to apply to.\n')
+    process.exit(0)
+  }
+
+  process.stdout.write(`\nFound ${jobs.length} jobs in queue:\n`)
+  jobs.forEach((job, i) => {
+    process.stdout.write(`  ${i + 1}. ${job.company_name} — ${job.title} (score: ${job.fit_score})\n`)
+  })
+
+  // Ensure profile dir exists
+  fs.mkdirSync(PROFILE_DIR, { recursive: true })
+
+  // Start browser (single context for all jobs)
+  const context = await getBrowser()
+  const page = await context.newPage()
+
+  try {
+    for (let i = 0; i < jobs.length; i++) {
+      const job = jobs[i]
+      process.stdout.write(`\n─── [${i + 1}/${jobs.length}] ${job.company_name}: ${job.title} (score: ${job.fit_score}) ───\n`)
+
+      // Get apply URL
+      const applyUrl = job.direct_apply_url ?? job.apply_url
+      if (!applyUrl) {
+        process.stdout.write('  No apply URL found — skipping.\n')
+        continue
+      }
+      process.stdout.write(`  URL: ${applyUrl}\n`)
+
+      // Canary warning
+      if (job.ai_canary) {
+        process.stdout.write(`\n  ⚠  CANARY TRAP DETECTED: "${job.canary_snippet}"\n`)
+        const proceed = await askConfirm('  This job has an AI canary. Fill anyway?')
+        if (!proceed) {
+          process.stdout.write('  Skipped (canary).\n')
+          continue
+        }
+      }
+
+      // Detect adapter
+      const adapter = detectAdapter(applyUrl)
+
+      // Fetch CV
+      process.stdout.write(`  Fetching CV (${job.cv_variant})...\n`)
+      let cvPath: string
+      try {
+        const cvBuf = await getCV(job.cv_variant)
+        cvPath = path.join(PROFILE_DIR, `cv_${job.cv_variant}.pdf`)
+        fs.writeFileSync(cvPath, cvBuf)
+        process.stdout.write(`  CV saved to ${cvPath}\n`)
+      } catch (err) {
+        process.stdout.write(`  Failed to fetch CV: ${err}\n  Skipping.\n`)
+        continue
+      }
+
+      // Run adapter (or show manual kit)
+      const formData: Record<string, string> = {}
+
+      if (!adapter) {
+        process.stdout.write(`  Unsupported ATS for URL: ${applyUrl}\n`)
+        process.stdout.write(`  Opening in browser — fill manually.\n`)
+        process.stdout.write(printApplicationKit(profile, profile.answer_bank, job.draft_cover_letter))
+        process.stdout.write('\n')
+        await page.goto(applyUrl, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {
+          process.stdout.write('  Failed to navigate to URL.\n')
+        })
+      } else {
+        process.stdout.write(`  Using ${adapter.name} adapter...\n`)
+
+        let fillResult
+        try {
+          fillResult = await adapter.fill(
+            page,
+            job,
+            profile,
+            profile.answer_bank,
+            cvPath,
+            job.draft_cover_letter
+          )
+        } catch (err) {
+          process.stdout.write(`  Adapter error: ${err}\n`)
+          fillResult = {
+            filled: [] as Array<{ label: string; value: string; source: string }>,
+            asked: [] as Array<{ label: string; value: string; source: string }>,
+            skipped: [{ label: 'all', reason: String(err) }],
+            answerBankUpdates: {} as Record<string, string>,
+          }
+        }
+
+        printFillSummary(fillResult)
+
+        // Save any new answer bank entries
+        if (Object.keys(fillResult.answerBankUpdates).length > 0) {
+          try {
+            await saveAnswerBank(fillResult.answerBankUpdates)
+            process.stdout.write(`  Answer bank updated with ${Object.keys(fillResult.answerBankUpdates).length} new entries.\n`)
+          } catch (err) {
+            process.stdout.write(`  Warning: failed to save answer bank: ${err}\n`)
+          }
+        }
+
+        // Build form data record
+        for (const f of [...fillResult.filled, ...fillResult.asked]) {
+          formData[f.label] = f.value
+        }
+      }
+
+      // User review prompt
+      process.stdout.write('\n  Review the form in the browser. When ready:\n')
+      process.stdout.write('    [s] I submitted it   [k] Skip this job   [q] Quit\n')
+
+      const action = await askReviewAction()
+
+      if (action === 'submitted') {
+        const dateStr = new Date().toISOString().slice(0, 10)
+        const safeName = job.company_name.replace(/[^a-z0-9]/gi, '-').toLowerCase()
+        const screenshotFilename = `${safeName}-${dateStr}.png`
+
+        try {
+          await takeScreenshot(page, screenshotFilename)
+          process.stdout.write(`  Screenshot saved: apply-screenshots/${screenshotFilename}\n`)
+        } catch (err) {
+          process.stdout.write(`  Warning: screenshot failed: ${err}\n`)
+        }
+
+        try {
+          await markApplied(job.id, formData, screenshotFilename)
+          process.stdout.write('  ✓ Marked as applied_via_ats in database.\n')
+        } catch (err) {
+          process.stdout.write(`  Warning: failed to mark applied: ${err}\n`)
+        }
+
+      } else if (action === 'skip') {
+        process.stdout.write('  Skipped.\n')
+      } else if (action === 'quit') {
+        process.stdout.write('Quitting.\n')
+        await context.close()
+        process.exit(0)
+      }
+    }
+  } finally {
+    await context.close()
+  }
+
+  process.stdout.write('\nDone.\n')
+}
+
+main().catch((err) => {
+  process.stderr.write(`Fatal error: ${err}\n`)
+  process.exit(1)
+})
