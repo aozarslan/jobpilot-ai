@@ -1,0 +1,110 @@
+/**
+ * API client for the Apply Assistant local script.
+ * Calls the live Railway app using CRON_SECRET for auth.
+ */
+
+const BASE_URL = process.env.APP_URL ?? 'http://localhost:3000'
+const SECRET = process.env.CRON_SECRET ?? ''
+
+export interface QueueJob {
+  id: string
+  company_name: string
+  title: string
+  location: string | null
+  direct_apply_url: string | null
+  apply_url: string | null
+  source: string
+  cv_variant: 'global' | 'tr'
+  ai_canary: boolean | null
+  canary_snippet: string | null
+  fit_score: number | null
+  eligible_from_turkey: string | null
+  hires_emea_evidence: string | null
+  draft_cover_letter: string | null
+  draft_email_body: string | null
+}
+
+export interface ProfileData {
+  full_name: string
+  first_name: string
+  last_name: string
+  email: string
+  phone: string
+  location: string
+  linkedin_url: string
+  github_url: string
+  answer_bank: Record<string, string>
+}
+
+export interface QueueResponse {
+  jobs: QueueJob[]
+  profile: ProfileData
+}
+
+export async function apiFetch(path: string, options?: RequestInit): Promise<Response> {
+  const res = await fetch(`${BASE_URL}${path}`, {
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      'x-cron-secret': SECRET,
+      ...(options?.headers ?? {}),
+    },
+  })
+  if (!res.ok) {
+    const text = await res.text()
+    throw new Error(`API ${path} → ${res.status}: ${text}`)
+  }
+  return res
+}
+
+export async function getQueue(): Promise<QueueResponse> {
+  const res = await apiFetch('/api/apply/queue')
+  return res.json() as Promise<QueueResponse>
+}
+
+export async function getCV(variant: 'global' | 'tr'): Promise<Buffer> {
+  const res = await apiFetch(`/api/apply/cv?variant=${variant}`)
+  const arrayBuffer = await res.arrayBuffer()
+  return Buffer.from(arrayBuffer)
+}
+
+export async function markApplied(
+  jobId: string,
+  formData: Record<string, string>,
+  screenshotFilename?: string
+): Promise<void> {
+  await apiFetch('/api/apply/mark-applied', {
+    method: 'POST',
+    body: JSON.stringify({ jobId, formData, screenshotFilename }),
+  })
+}
+
+export async function saveAnswerBank(
+  updates: Record<string, string>
+): Promise<Record<string, string>> {
+  const res = await apiFetch('/api/apply/answer-bank', {
+    method: 'PATCH',
+    body: JSON.stringify({ updates }),
+  })
+  const json = await res.json() as { ok: boolean; answer_bank: Record<string, string> }
+  return json.answer_bank
+}
+
+export async function generateCustomAnswer(
+  question: string,
+  jobTitle?: string,
+  jobCompany?: string
+): Promise<string | null> {
+  try {
+    const res = await apiFetch('/api/applications/custom-answer', {
+      method: 'POST',
+      body: JSON.stringify({ question, jobTitle, jobCompany }),
+      // custom-answer requires session auth — this will 401 from cron-secret only
+      // We handle the error gracefully and return null
+    })
+    const json = await res.json() as { answer?: string; error?: string }
+    return json.answer ?? null
+  } catch {
+    return null
+  }
+}
