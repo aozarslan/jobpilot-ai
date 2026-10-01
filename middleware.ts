@@ -33,7 +33,8 @@ export async function middleware(request: NextRequest) {
     pathname === '/api/jobs/ingest' ||
     pathname === '/api/jobs/score' ||
     pathname === '/api/applications/send' ||
-    pathname.startsWith('/api/cron/')
+    pathname.startsWith('/api/cron/') ||
+    pathname.startsWith('/api/apply/')
 
   if (isCronOnly) {
     if (cronSecretValid(request.headers.get('x-cron-secret'))) return NextResponse.next()
