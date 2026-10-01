@@ -43,6 +43,10 @@ cv/*.pdf
 # Claude Code memory (session-local)
 .claude/
 
+# Apply Assistant — local browser profile and screenshots
+.apply-profile/
+apply-screenshots/
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

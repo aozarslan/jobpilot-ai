@@ -12,7 +12,8 @@
     "db:seed": "tsx lib/db/seed.ts",
     "db:studio": "drizzle-kit studio",
     "hash-password": "tsx scripts/hash-password.mts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "apply": "tsx scripts/apply.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.128.0",
@@ -54,6 +55,7 @@
     "drizzle-kit": "^0.31.11",
     "eslint": "^9",
     "eslint-config-next": "16.3.6",
+    "playwright": "^1.63.0",
     "tailwindcss": "^4",
     "typescript": "^5",
     "vite": "^8.3.1",
