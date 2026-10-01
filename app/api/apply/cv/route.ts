@@ -28,7 +28,8 @@ export async function GET(req: NextRequest) {
 
   if (rows[0]) {
     const buffer = rows[0].pdf_data as Buffer
-    return new NextResponse(buffer, {
+    const uint8 = new Uint8Array(buffer)
+    return new NextResponse(uint8, {
       headers: {
         'Content-Type': 'application/pdf',
         'Content-Disposition': `attachment; filename="${rows[0].filename}"`,
@@ -41,7 +42,8 @@ export async function GET(req: NextRequest) {
   const fallbackPath = path.join(process.cwd(), 'cv', 'Ali_Ozarslan_CV_.pdf')
   if (fs.existsSync(fallbackPath)) {
     const buffer = fs.readFileSync(fallbackPath)
-    return new NextResponse(buffer, {
+    const uint8 = new Uint8Array(buffer)
+    return new NextResponse(uint8, {
       headers: {
         'Content-Type': 'application/pdf',
         'Content-Disposition': 'attachment; filename="Ali_Ozarslan_CV.pdf"',

@@ -23,7 +23,7 @@ import { LeverAdapter } from '../lib/apply/adapters/lever'
 import { WorkableAdapter } from '../lib/apply/adapters/workable'
 import { SmartRecruitersAdapter } from '../lib/apply/adapters/smartrecruiters'
 import { printApplicationKit } from '../lib/apply/filler'
-import type { BaseAdapter } from '../lib/apply/adapters/base'
+import type { BaseAdapter, FillResult } from '../lib/apply/adapters/base'
 
 // ── Pre-flight checks ─────────────────────────────────────────────────────────
 
@@ -160,7 +160,7 @@ async function main(): Promise<void> {
       } else {
         process.stdout.write(`  Using ${adapter.name} adapter...\n`)
 
-        let fillResult
+        let fillResult: FillResult
         try {
           fillResult = await adapter.fill(
             page,
@@ -173,10 +173,10 @@ async function main(): Promise<void> {
         } catch (err) {
           process.stdout.write(`  Adapter error: ${err}\n`)
           fillResult = {
-            filled: [] as Array<{ label: string; value: string; source: string }>,
-            asked: [] as Array<{ label: string; value: string; source: string }>,
+            filled: [],
+            asked: [],
             skipped: [{ label: 'all', reason: String(err) }],
-            answerBankUpdates: {} as Record<string, string>,
+            answerBankUpdates: {},
           }
         }
 

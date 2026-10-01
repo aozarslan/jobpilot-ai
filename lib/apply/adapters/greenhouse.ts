@@ -1,6 +1,6 @@
 /**
  * Greenhouse ATS adapter.
- * Supports: boards.greenhouse.io/*/jobs/* and job-boards.greenhouse.io/*/jobs/*
+ * Supports: boards.greenhouse.io/{company}/jobs/{id} and job-boards.greenhouse.io/{company}/jobs/{id}
  */
 import type { Page } from 'playwright'
 import * as fs from 'fs'
@@ -142,7 +142,13 @@ export class GreenhouseAdapter extends BaseAdapter {
       const labelText = await this.getLabelText(page, input)
       const norm = labelText.toLowerCase()
       const matches = labelHints.some(hint => norm.includes(hint))
-      if (matches || labelHints.some(hint => await this.nearbyTextContains(page, input, hint))) {
+      let nearbyMatch = false
+      if (!matches) {
+        for (const hint of labelHints) {
+          if (await this.nearbyTextContains(page, input, hint)) { nearbyMatch = true; break }
+        }
+      }
+      if (matches || nearbyMatch) {
         try {
           await input.setInputFiles(filePath)
           filled.push({ label: fieldLabel, value: path.basename(filePath), source: 'profile' })

@@ -1,6 +1,6 @@
 /**
  * Ashby ATS adapter.
- * Supports: jobs.ashbyhq.com/*/application
+ * Supports: jobs.ashbyhq.com/{company}/application
  */
 import type { Page } from 'playwright'
 import * as fs from 'fs'
