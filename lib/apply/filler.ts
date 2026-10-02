@@ -33,6 +33,11 @@ const ANSWER_BANK_FIELD_MAP: Record<string, string[]> = {
   eeo_disability:          ['disability', 'disabled'],
   us_work_authorization:   ['us work authorization', 'authorized to work in the us', 'authorized to work in the united states'],
   eu_work_authorization:   ['eu work authorization', 'authorized to work in the eu', 'authorized to work in europe'],
+  education_school:        ['school name', 'university', 'college', 'institution name'],
+  education_degree:        ['degree type', 'highest degree', 'education level', 'degree level'],
+  education_discipline:    ['field of study', 'major', 'discipline'],
+  education_start_year:    ['education start year'],
+  education_end_year:      ['graduation year', 'education end year'],
 }
 
 function normalize(s: string): string {

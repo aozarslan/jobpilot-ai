@@ -33,6 +33,12 @@ const TEST_JOBS = [
     url: 'https://jobs.ashbyhq.com/triggerdev/d1197ead-55d9-4a9c-b577-715ee20b732c',
     type: 'ashby' as const,
   },
+  {
+    // Platform.sh → rebranded as Upsun; Greenhouse via Remote Woman board
+    label: 'Greenhouse / Upsun (Platform.sh) — Senior Analytics Engineer',
+    url: 'https://job-boards.greenhouse.io/remotewoman/jobs/8659416002',
+    type: 'greenhouse' as const,
+  },
 ]
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -413,6 +419,209 @@ async function fillAshby(
   return results
 }
 
+// ── Greenhouse fill (any URL) ─────────────────────────────────────────────────
+// Same logic as fillGreenhouse but takes an arbitrary URL parameter.
+
+async function fillGreenhouseUrl(
+  page: Page,
+  url: string,
+  profile: ProfileData,
+  answerBank: Record<string, string>,
+  cvPath: string,
+): Promise<FieldResult[]> {
+  const results: FieldResult[] = []
+
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 })
+
+  try {
+    await page.waitForSelector('form, #application_form', { timeout: 15000 })
+  } catch {
+    results.push({ status: 'skipped', label: 'form', reason: 'Form did not load within 15s' })
+    return results
+  }
+
+  // ── Known ID fields ───────────────────────────────────────────────────────
+  const idFields: Array<[string, string, string]> = [
+    ['#first_name',               profile.first_name,   'First Name'],
+    ['#last_name',                profile.last_name,    'Last Name'],
+    ['#email',                    profile.email,        'Email'],
+    ['#phone',                    profile.phone,        'Phone'],
+    ['#job_application_location', profile.location,     'Location'],
+    ['#linkedin_profile',         profile.linkedin_url, 'LinkedIn'],
+  ]
+  for (const [selector, value, label] of idFields) {
+    if (!value) { results.push({ status: 'skipped', label, reason: 'Profile value empty' }); continue }
+    const el = page.locator(selector)
+    if (await el.count() === 0) { results.push({ status: 'skipped', label, reason: 'Field not found on page' }); continue }
+    const ok = await tryFill(el, value)
+    results.push(ok
+      ? { status: 'filled', label, value, source: 'profile' }
+      : { status: 'skipped', label, reason: 'fill() threw' })
+  }
+
+  // ── Resume upload ─────────────────────────────────────────────────────────
+  const fileInputs = await page.locator('input[type="file"]').all()
+  let resumeUploaded = false
+  for (const fi of fileInputs) {
+    const lbl = (await getLabelText(page, fi)).toLowerCase()
+    if (lbl.includes('resume') || lbl.includes('cv')) {
+      const ok = await tryUploadFile(fi, cvPath)
+      results.push(ok
+        ? { status: 'filled', label: 'Resume/CV', value: path.basename(cvPath), source: 'profile' }
+        : { status: 'skipped', label: 'Resume/CV', reason: 'setInputFiles threw' })
+      resumeUploaded = ok
+      break
+    }
+  }
+  if (!resumeUploaded && fileInputs.length === 1) {
+    const ok = await tryUploadFile(fileInputs[0], cvPath)
+    results.push(ok
+      ? { status: 'filled', label: 'Resume/CV', value: path.basename(cvPath), source: 'profile' }
+      : { status: 'skipped', label: 'Resume/CV', reason: 'Only file input — setInputFiles threw' })
+  } else if (!resumeUploaded) {
+    results.push({ status: 'skipped', label: 'Resume/CV', reason: 'No matching file input found' })
+  }
+
+  // ── Custom questions (text/url inputs + textareas) ────────────────────────
+  const handledIds = new Set(['first_name','last_name','email','phone','job_application_location','linkedin_profile'])
+  const inputs = await page.locator('input[type="text"], input[type="url"], input[type="number"], textarea').all()
+
+  for (const input of inputs) {
+    const id = await input.getAttribute('id')
+    if (id && handledIds.has(id)) continue
+    const inputType = await input.getAttribute('type') ?? 'text'
+    if (['file','hidden','submit','button'].includes(inputType)) continue
+
+    const labelText = await getLabelText(page, input)
+    if (!labelText) continue
+
+    const profileVal = matchFieldToProfile(labelText, profile)
+    if (profileVal) {
+      const ok = await tryFill(input, profileVal)
+      results.push(ok
+        ? { status: 'filled', label: labelText, value: profileVal, source: 'profile' }
+        : { status: 'skipped', label: labelText, reason: 'Profile match but fill() threw' })
+      continue
+    }
+
+    const abMatch = matchFieldToAnswerBank(labelText, answerBank)
+    if (abMatch) {
+      const ok = await tryFill(input, abMatch.value)
+      results.push(ok
+        ? { status: 'filled', label: labelText, value: abMatch.value, source: 'answer_bank' }
+        : { status: 'skipped', label: labelText, reason: 'AB match but fill() threw' })
+      continue
+    }
+
+    const required = await input.getAttribute('required')
+    const tagName = await input.evaluate((el: Element) => el.tagName.toLowerCase())
+    const isTextarea = tagName === 'textarea'
+    if (required !== null) {
+      results.push({ status: 'would-ask', label: labelText, reason: isTextarea ? 'long-form required' : 'required short field' })
+    } else {
+      results.push({ status: 'skipped', label: labelText, reason: 'Unknown optional field' })
+    }
+  }
+
+  // ── Dropdowns ─────────────────────────────────────────────────────────────
+  const selects = await page.locator('select').all()
+  for (const select of selects) {
+    const labelText = await getLabelText(page, select)
+    if (!labelText) continue
+    const abMatch = matchFieldToAnswerBank(labelText, answerBank)
+    if (abMatch) {
+      try {
+        await select.selectOption({ label: abMatch.value })
+        results.push({ status: 'filled', label: labelText, value: abMatch.value, source: 'answer_bank' })
+      } catch {
+        results.push({ status: 'skipped', label: labelText, reason: 'AB match but selectOption threw' })
+      }
+      continue
+    }
+    const options = (await select.locator('option').allTextContents())
+      .filter(o => o.trim() && !['--','select...','please select'].includes(o.trim().toLowerCase()))
+    if (options.length > 0) {
+      results.push({ status: 'would-ask', label: labelText, reason: `dropdown with ${options.length} options: ${options.slice(0,3).join(' / ')}…` })
+    } else {
+      results.push({ status: 'skipped', label: labelText, reason: 'No selectable options' })
+    }
+  }
+
+  // ── Radio groups ──────────────────────────────────────────────────────────
+  type RadioGroup2 = { name: string; labelText: string; options: string[] }
+  let radioGroups2: RadioGroup2[] = []
+  try {
+    radioGroups2 = await page.evaluate(() => {
+      const radios = document.querySelectorAll('input[type="radio"]')
+      const groups: Record<string, RadioGroup2> = {}
+      for (const radio of radios) {
+        const name = (radio as HTMLInputElement).name
+        if (!name) continue
+        if (!groups[name]) {
+          const fieldset = radio.closest('fieldset')
+          const legend = fieldset?.querySelector('legend')?.textContent?.trim() ?? ''
+          const parentDiv = radio.closest('.field, .form-field, .question-field, div[class*="field"]')
+          const label = parentDiv?.querySelector('label:not([for]),.label,h4,h5')?.textContent?.trim() ?? legend
+          groups[name] = { name, labelText: label, options: [] }
+        }
+        const val = (radio as HTMLInputElement).value
+        if (val) groups[name].options.push(val)
+      }
+      return Object.values(groups)
+    })
+  } catch { /* ignore */ }
+
+  for (const group of radioGroups2) {
+    const { labelText, options } = group
+    if (!labelText) continue
+    const abMatch = matchFieldToAnswerBank(labelText, answerBank)
+    if (abMatch) {
+      const radio = page.locator(`input[type="radio"][name="${group.name}"][value="${abMatch.value}"]`)
+      if (await radio.count() > 0) {
+        try {
+          await radio.first().check()
+          results.push({ status: 'filled', label: labelText, value: abMatch.value, source: 'answer_bank' })
+          continue
+        } catch { /* ignore */ }
+      }
+    }
+    results.push({ status: 'would-ask', label: labelText, reason: `radio group: ${options.slice(0,4).join(' / ')}` })
+  }
+
+  // ── Checkbox groups ───────────────────────────────────────────────────────
+  type CbGroup = { name: string; labelText: string; options: string[] }
+  let cbGroups: CbGroup[] = []
+  try {
+    cbGroups = await page.evaluate(() => {
+      const cbs = document.querySelectorAll('input[type="checkbox"]')
+      const groups: Record<string, { options: string[]; labelText: string; count: number }> = {}
+      for (const cb of cbs) {
+        const name = (cb as HTMLInputElement).name
+        if (!name) continue
+        if (!groups[name]) {
+          const fieldset = cb.closest('fieldset')
+          const legend = fieldset?.querySelector('legend')?.textContent?.trim() ?? ''
+          const parentDiv = cb.closest('.field, .form-field, .question-field, div[class*="field"]')
+          const label = parentDiv?.querySelector('label:not([for]),.label,h4,h5')?.textContent?.trim() ?? legend
+          groups[name] = { options: [], labelText: label, count: 0 }
+        }
+        groups[name].count++
+        const val = (cb as HTMLInputElement).value
+        if (val) groups[name].options.push(val)
+      }
+      return Object.entries(groups).map(([name, g]) => ({ name, labelText: g.labelText, options: g.options }))
+    })
+  } catch { /* ignore */ }
+
+  for (const group of cbGroups) {
+    const { labelText, options } = group
+    if (!labelText) continue
+    results.push({ status: 'would-ask', label: labelText, reason: `checkboxes: ${options.slice(0,4).join(' / ')}` })
+  }
+
+  return results
+}
+
 // ── Main ──────────────────────────────────────────────────────────────────────
 
 async function main(): Promise<void> {
@@ -485,6 +694,24 @@ async function main(): Promise<void> {
     const ashbyScreenshot = path.join(DESKTOP, `ashby_triggerdev_${dateStr}.png`)
     await page.screenshot({ path: ashbyScreenshot, fullPage: true })
     log(`Screenshot saved: ${ashbyScreenshot}`)
+
+    // ── Test 3: Greenhouse / Upsun (Platform.sh) ─────────────────────────────
+    log(`\n${'═'.repeat(60)}`)
+    log(`TEST 3: ${TEST_JOBS[2].label}`)
+    log(`URL: ${TEST_JOBS[2].url}`)
+    log('═'.repeat(60))
+
+    // Reuse fillGreenhouse — override the hardcoded url inside by navigating page first
+    const upsunPage = await context.newPage()
+    await upsunPage.goto(TEST_JOBS[2].url, { waitUntil: 'domcontentloaded', timeout: 30000 })
+    // fillGreenhouse navigates internally — create a wrapper that skips the navigation
+    const upsunResults = await fillGreenhouseUrl(upsunPage, TEST_JOBS[2].url, profile, profile.answer_bank, cvPath)
+    printReport(TEST_JOBS[2].label, upsunResults)
+
+    const upsunScreenshot = path.join(DESKTOP, `greenhouse_upsun_${dateStr}.png`)
+    await upsunPage.screenshot({ path: upsunScreenshot, fullPage: true })
+    log(`Screenshot saved: ${upsunScreenshot}`)
+    await upsunPage.close()
 
   } finally {
     log('\ntest-fill: closing browser…')

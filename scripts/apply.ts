@@ -60,25 +60,38 @@ function printFillSummary(result: {
   asked: Array<{ label: string; value: string; source: string }>
   skipped: Array<{ label: string; reason: string }>
 }): void {
-  const profileFilled = result.filled.filter(f => f.source === 'profile')
-  const abFilled = result.filled.filter(f => f.source === 'answer_bank')
-  const generated = result.filled.filter(f => f.source === 'generated')
+  const G   = '\x1b[32m'  // green
+  const Y   = '\x1b[33m'  // yellow
+  const DIM = '\x1b[2m'   // dim
+  const B   = '\x1b[1m'   // bold
+  const R   = '\x1b[0m'   // reset
 
-  if (profileFilled.length > 0) {
-    process.stdout.write(`\n  ✓ Filled from profile: ${profileFilled.map(f => f.label).join(', ')}\n`)
-  }
-  if (abFilled.length > 0) {
-    process.stdout.write(`  ✓ From answer bank: ${abFilled.map(f => f.label).join(', ')}\n`)
-  }
-  for (const f of generated) {
-    process.stdout.write(`  ✓ Generated: ${f.label}\n`)
+  const total = result.filled.length + result.asked.length + result.skipped.length
+  if (total === 0) return
+
+  process.stdout.write(`\n${B}  ── Fill Summary ──────────────────────────────────${R}\n`)
+
+  for (const f of result.filled) {
+    const src = f.source === 'profile' ? 'profile    ' :
+                f.source === 'answer_bank' ? 'answer_bank' :
+                f.source === 'generated' ? 'generated  ' : 'user_input '
+    const val = f.value.length > 55 ? f.value.slice(0, 55) + '…' : f.value
+    process.stdout.write(`${G}  ✓ [${src}]${R} ${f.label}${DIM}: ${val}${R}\n`)
   }
   for (const f of result.asked) {
-    process.stdout.write(`  ? Asked you: ${f.label} → ${f.value.slice(0, 60)}\n`)
+    const val = f.value.length > 55 ? f.value.slice(0, 55) + '…' : f.value
+    process.stdout.write(`${Y}  ? [user_input ]${R} ${f.label}${DIM}: ${val}${R}\n`)
   }
   for (const s of result.skipped) {
-    process.stdout.write(`  - Skipped: ${s.label} (${s.reason})\n`)
+    process.stdout.write(`${DIM}  - [skipped     ] ${s.label} (${s.reason})${R}\n`)
   }
+
+  process.stdout.write(`${B}  ─────────────────────────────────────────────────${R}\n`)
+  process.stdout.write(
+    `  ${G}${B}${result.filled.length} filled${R}` +
+    `  ${Y}${B}${result.asked.length} asked${R}` +
+    `  ${DIM}${result.skipped.length} skipped${R}\n`
+  )
 }
 
 // ── Main ──────────────────────────────────────────────────────────────────────

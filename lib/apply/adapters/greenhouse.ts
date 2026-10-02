@@ -13,7 +13,7 @@ import {
   matchFieldToAnswerBank,
   findAnswerBankKey,
 } from '../filler'
-import { ask, askChoice, askGeneratedAnswer, askWithTurkish, askChoiceWithTurkish } from '../ask'
+import { ask, askChoice, askGeneratedAnswer, askWithTurkish, askChoiceWithTurkish, askConfirm } from '../ask'
 import { generateCustomAnswer, translateQuestion, translateAnswer, translateOptions } from '../api-client'
 
 export class GreenhouseAdapter extends BaseAdapter {
@@ -165,6 +165,9 @@ export class GreenhouseAdapter extends BaseAdapter {
     await this.fillCustomQuestions(
       page, job, profile, answerBank, answerBankUpdates, filled, asked, skipped, aiPolicyMode
     )
+
+    // ── Education section (ask for confirmation before filling) ───────────────
+    await this.fillEducationSection(page, answerBank, answerBankUpdates, filled, asked, skipped)
 
     return { filled, asked, skipped, answerBankUpdates, aiPolicyDetected: policyScan.found ? policyScan.policyText : undefined }
   }
@@ -337,6 +340,12 @@ export class GreenhouseAdapter extends BaseAdapter {
       const inputType = await input.getAttribute('type') ?? 'text'
       if (['file', 'hidden', 'submit', 'button'].includes(inputType)) continue
 
+      // Skip fields inside the Education section — handled by fillEducationSection
+      const inEducation = await input.evaluate((el: Element) =>
+        !!el.closest('#education, .education-row, .education-entry, [id*="s2ed"]')
+      ).catch(() => false)
+      if (inEducation) continue
+
       const labelText = await this.getLabelText(page, input)
       if (!labelText) continue
 
@@ -415,6 +424,12 @@ export class GreenhouseAdapter extends BaseAdapter {
 
     // Select dropdowns
     for (const select of selects) {
+      // Skip education selects — handled by fillEducationSection
+      const inEducation = await select.evaluate((el: Element) =>
+        !!el.closest('#education, .education-row, .education-entry, [id*="s2ed"]')
+      ).catch(() => false)
+      if (inEducation) continue
+
       const labelText = await this.getLabelText(page, select)
       if (!labelText) continue
 
@@ -489,6 +504,97 @@ export class GreenhouseAdapter extends BaseAdapter {
         skipped.push({ label: labelText, reason: 'User skipped radio group' })
       }
     }
+
+    // ── Checkbox groups (multi-select) ────────────────────────────────────────
+    const checkboxGroups = await this.getCheckboxGroups(page)
+    for (const group of checkboxGroups) {
+      const { name, labelText, options } = group
+      if (!labelText || options.length === 0) continue
+
+      const abMatch = matchFieldToAnswerBank(labelText, answerBank)
+      const storedValues = abMatch?.value
+        ? abMatch.value.split(',').map((s: string) => s.trim()).filter(Boolean)
+        : []
+
+      process.stdout.write(`\n  Checkboxes: "${labelText}"\n`)
+      const { question: trQCb, options: trOptsCb } = await translateOptions(labelText, options).catch(() => ({ question: labelText, options }))
+      process.stdout.write(`  TR: ${trQCb}\n`)
+
+      if (storedValues.length > 0) {
+        process.stdout.write(`  Kayıtlı: ${storedValues.join(', ')}\n`)
+        const choice = await ask('  Enter=kullan · n=yeniden seç · s=geç:')
+        if (choice.trim() === '') {
+          for (const opt of storedValues) {
+            const cb = page.locator(`input[type="checkbox"][name="${name}"][value="${opt}"]`)
+            if (await cb.count() > 0) await cb.first().check().catch(() => {})
+          }
+          filled.push({ label: labelText, value: storedValues.join(', '), source: 'answer_bank' })
+          continue
+        }
+        if (choice.trim().toLowerCase() === 's') {
+          skipped.push({ label: labelText, reason: 'User skipped' })
+          continue
+        }
+        // 'n' or anything else → fall through to selection UI below
+      }
+
+      options.forEach((opt, i) => {
+        process.stdout.write(`  ${i + 1}. ${opt}`)
+        if (trOptsCb[i] && trOptsCb[i] !== opt) process.stdout.write(`  (${trOptsCb[i]})`)
+        process.stdout.write('\n')
+      })
+      const input = await ask('  Seçimleri virgülle girin (örn: 1,3) — geçmek için Enter:')
+      if (!input.trim()) {
+        skipped.push({ label: labelText, reason: 'User skipped' })
+        continue
+      }
+      const indices = input.split(',')
+        .map((s: string) => parseInt(s.trim(), 10) - 1)
+        .filter((i: number) => i >= 0 && i < options.length)
+      const chosen = indices.map((i: number) => options[i])
+      for (const opt of chosen) {
+        const cb = page.locator(`input[type="checkbox"][name="${name}"][value="${opt}"]`)
+        if (await cb.count() > 0) await cb.first().check().catch(() => {})
+      }
+      if (chosen.length > 0) {
+        asked.push({ label: labelText, value: chosen.join(', '), source: 'user_input' })
+        const abKey = findAnswerBankKey(labelText) ?? this.slugify(labelText)
+        answerBankUpdates[abKey] = chosen.join(', ')
+      } else {
+        skipped.push({ label: labelText, reason: 'No valid selection made' })
+      }
+    }
+
+    // ── Single boolean checkboxes ─────────────────────────────────────────────
+    const singleCheckboxes = await this.getSingleCheckboxes(page)
+    for (const { name, labelText } of singleCheckboxes) {
+      if (!labelText) continue
+
+      const abMatch = matchFieldToAnswerBank(labelText, answerBank)
+      const storedYes = abMatch?.value &&
+        ['yes', 'true', '1', 'checked'].includes(abMatch.value.toLowerCase())
+
+      if (storedYes) {
+        const cb = page.locator(`input[type="checkbox"][name="${name}"]`)
+        if (await cb.count() > 0) await cb.first().check().catch(() => {})
+        filled.push({ label: labelText, value: 'checked', source: 'answer_bank' })
+        continue
+      }
+
+      const trQ = await translateQuestion(labelText).catch(() => labelText)
+      process.stdout.write(`\n  Onay kutusu: "${labelText}"\n`)
+      process.stdout.write(`  TR: ${trQ}\n`)
+      const confirm = await ask('  İşaretle? (y=evet · Enter=geç):')
+      if (confirm.trim().toLowerCase() === 'y') {
+        const cb = page.locator(`input[type="checkbox"][name="${name}"]`)
+        if (await cb.count() > 0) await cb.first().check().catch(() => {})
+        asked.push({ label: labelText, value: 'checked', source: 'user_input' })
+        const abKey = findAnswerBankKey(labelText) ?? this.slugify(labelText)
+        answerBankUpdates[abKey] = 'yes'
+      } else {
+        skipped.push({ label: labelText, reason: 'User chose not to check' })
+      }
+    }
   }
 
   private async getRadioGroups(
@@ -517,6 +623,203 @@ export class GreenhouseAdapter extends BaseAdapter {
       })
     } catch {
       return []
+    }
+  }
+
+  private async getCheckboxGroups(
+    page: Page
+  ): Promise<Array<{ name: string; labelText: string; options: string[] }>> {
+    try {
+      return await page.evaluate(() => {
+        const cbs = document.querySelectorAll(
+          'input[type="checkbox"]:not([id*="s2ed"]):not([name*="education"])'
+        )
+        const groups: Record<string, { options: string[]; labelText: string; count: number }> = {}
+        for (const cb of cbs) {
+          const name = (cb as HTMLInputElement).name
+          if (!name) continue
+          if (!groups[name]) {
+            const fieldset = cb.closest('fieldset')
+            const legend = fieldset?.querySelector('legend')?.textContent?.trim() ?? ''
+            const parentDiv = cb.closest('.field, .form-field, .question-field, div[class*="field"]')
+            const label = parentDiv?.querySelector('label:not([for]),.label,h4,h5')?.textContent?.trim() ?? legend
+            groups[name] = { options: [], labelText: label, count: 0 }
+          }
+          groups[name].count++
+          const val = (cb as HTMLInputElement).value
+          if (val) groups[name].options.push(val)
+        }
+        // Only return groups with 2+ options (single checkboxes handled separately)
+        return Object.entries(groups)
+          .filter(([, g]) => g.count >= 2)
+          .map(([name, g]) => ({ name, labelText: g.labelText, options: g.options }))
+      })
+    } catch {
+      return []
+    }
+  }
+
+  private async getSingleCheckboxes(
+    page: Page
+  ): Promise<Array<{ name: string; labelText: string }>> {
+    try {
+      return await page.evaluate(() => {
+        const cbs = document.querySelectorAll(
+          'input[type="checkbox"]:not([id*="s2ed"]):not([name*="education"])'
+        )
+        const counts: Record<string, number> = {}
+        for (const cb of cbs) {
+          const name = (cb as HTMLInputElement).name
+          if (name) counts[name] = (counts[name] ?? 0) + 1
+        }
+        const singles: Array<{ name: string; labelText: string }> = []
+        const seen = new Set<string>()
+        for (const cb of cbs) {
+          const name = (cb as HTMLInputElement).name
+          if (!name || counts[name] !== 1 || seen.has(name)) continue
+          seen.add(name)
+          const id = (cb as HTMLInputElement).id
+          const labelEl = id ? document.querySelector(`label[for="${id}"]`) : null
+          const parentDiv = cb.closest('.field, .form-field, .question-field, div[class*="field"]')
+          const labelFromParent = parentDiv?.querySelector('label, .label, p')?.textContent?.trim() ?? ''
+          const labelText = (labelEl?.textContent?.trim() ?? labelFromParent).replace(/\s+/g, ' ')
+          singles.push({ name, labelText })
+        }
+        return singles
+      })
+    } catch {
+      return []
+    }
+  }
+
+  private async fillEducationSection(
+    page: Page,
+    answerBank: Record<string, string>,
+    answerBankUpdates: Record<string, string>,
+    filled: FilledField[],
+    asked: FilledField[],
+    skipped: SkippedField[]
+  ): Promise<void> {
+    // Detect if an education section exists on this form
+    const hasEdu = await page.locator(
+      '#education, input[id^="s2ed_"], input[id*="school_name"], select[id*="degree"]'
+    ).count() > 0
+    if (!hasEdu) return
+
+    process.stdout.write('\n  ── Eğitim Bölümü ─────────────────────────────────────\n')
+    const confirm = await askConfirm('  Greenhouse eğitim bölümünü doldurmak ister misin?')
+    if (!confirm) {
+      skipped.push({ label: 'Education section', reason: 'User skipped' })
+      return
+    }
+
+    // School name (text input or combobox)
+    const schoolInput = page.locator(
+      'input[id*="school_name"], input[name*="school_name"]'
+    ).first()
+    if (await schoolInput.count() > 0) {
+      const stored = answerBank['education_school'] ?? ''
+      if (stored) {
+        await schoolInput.fill(stored).catch(() => {})
+        filled.push({ label: 'School Name', value: stored, source: 'answer_bank' })
+      } else {
+        process.stdout.write('\n  Okul adı (örn. Middle East Technical University):\n')
+        const val = await ask('  Okul:')
+        if (val.trim()) {
+          await schoolInput.fill(val.trim()).catch(() => {})
+          asked.push({ label: 'School Name', value: val.trim(), source: 'user_input' })
+          answerBankUpdates['education_school'] = val.trim()
+        }
+      }
+    }
+
+    // Degree type (select)
+    const degreeSelect = page.locator(
+      'select[id*="degree"], select[name*="degree"]'
+    ).first()
+    if (await degreeSelect.count() > 0) {
+      const stored = answerBank['education_degree'] ?? ''
+      const opts = (await degreeSelect.locator('option').allTextContents())
+        .filter(o => o.trim() && !['--', 'select...', 'please select'].includes(o.trim().toLowerCase()))
+
+      if (stored) {
+        const ok = await degreeSelect.selectOption({ label: stored }).then(() => true).catch(() => false)
+        if (ok) {
+          filled.push({ label: 'Degree', value: stored, source: 'answer_bank' })
+        }
+      }
+      if (!stored || !(await degreeSelect.inputValue().catch(() => ''))) {
+        const { question: trQ, options: trOpts } = await translateOptions('Degree type', opts)
+          .catch(() => ({ question: 'Mezuniyet derecesi', options: opts }))
+        const chosen = await askChoiceWithTurkish('  Derece seç:', opts, trQ, trOpts)
+        if (chosen) {
+          await degreeSelect.selectOption({ label: chosen }).catch(() => {})
+          asked.push({ label: 'Degree', value: chosen, source: 'user_input' })
+          answerBankUpdates['education_degree'] = chosen
+        }
+      }
+    }
+
+    // Discipline / Major
+    const disciplineInput = page.locator(
+      'input[id*="discipline"], input[name*="discipline"]'
+    ).first()
+    if (await disciplineInput.count() > 0) {
+      const stored = answerBank['education_discipline'] ?? ''
+      if (stored) {
+        await disciplineInput.fill(stored).catch(() => {})
+        filled.push({ label: 'Major/Discipline', value: stored, source: 'answer_bank' })
+      } else {
+        process.stdout.write('\n  Bölüm/Major (örn. Computer Engineering):\n')
+        const val = await ask('  Major:')
+        if (val.trim()) {
+          await disciplineInput.fill(val.trim()).catch(() => {})
+          asked.push({ label: 'Major/Discipline', value: val.trim(), source: 'user_input' })
+          answerBankUpdates['education_discipline'] = val.trim()
+        }
+      }
+    }
+
+    // Start year
+    const startYearSelect = page.locator(
+      'select[id*="start_year"], select[name*="start_year"]'
+    ).first()
+    if (await startYearSelect.count() > 0) {
+      const stored = answerBank['education_start_year'] ?? ''
+      const opts = (await startYearSelect.locator('option').allTextContents())
+        .filter(o => o.trim() && o.trim() !== '--')
+      if (stored && opts.includes(stored)) {
+        await startYearSelect.selectOption({ label: stored }).catch(() => {})
+        filled.push({ label: 'Start Year', value: stored, source: 'answer_bank' })
+      } else {
+        const chosen = await askChoiceWithTurkish('  Başlangıç yılı:', opts, 'Başlangıç yılı', null)
+        if (chosen) {
+          await startYearSelect.selectOption({ label: chosen }).catch(() => {})
+          asked.push({ label: 'Start Year', value: chosen, source: 'user_input' })
+          answerBankUpdates['education_start_year'] = chosen
+        }
+      }
+    }
+
+    // End year
+    const endYearSelect = page.locator(
+      'select[id*="end_year"], select[name*="end_year"]'
+    ).first()
+    if (await endYearSelect.count() > 0) {
+      const stored = answerBank['education_end_year'] ?? ''
+      const opts = (await endYearSelect.locator('option').allTextContents())
+        .filter(o => o.trim() && o.trim() !== '--')
+      if (stored && opts.includes(stored)) {
+        await endYearSelect.selectOption({ label: stored }).catch(() => {})
+        filled.push({ label: 'End Year', value: stored, source: 'answer_bank' })
+      } else {
+        const chosen = await askChoiceWithTurkish('  Bitiş / mezuniyet yılı:', opts, 'Bitiş yılı', null)
+        if (chosen) {
+          await endYearSelect.selectOption({ label: chosen }).catch(() => {})
+          asked.push({ label: 'End Year', value: chosen, source: 'user_input' })
+          answerBankUpdates['education_end_year'] = chosen
+        }
+      }
     }
   }
 
