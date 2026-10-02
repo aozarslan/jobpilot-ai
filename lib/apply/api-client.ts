@@ -155,3 +155,13 @@ export async function translateOptions(
     return { question, options }
   }
 }
+
+export async function markJobIneligible(
+  jobId: string,
+  evidence: string
+): Promise<void> {
+  await apiFetch('/api/apply/mark-ineligible', {
+    method: 'POST',
+    body: JSON.stringify({ jobId, evidence }),
+  })
+}

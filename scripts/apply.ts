@@ -15,6 +15,7 @@ import {
   getCV,
   markApplied,
   saveAnswerBank,
+  markJobIneligible,
 } from '../lib/apply/api-client'
 import { askConfirm, askReviewAction } from '../lib/apply/ask'
 import { GreenhouseAdapter } from '../lib/apply/adapters/greenhouse'
@@ -192,6 +193,22 @@ async function main(): Promise<void> {
             skipped: [{ label: 'all', reason: String(err) }],
             answerBankUpdates: {},
           }
+        }
+
+        // Residency eligibility failure: job is geo-restricted
+        if (fillResult.residencyCheckFailed) {
+          const { question, options } = fillResult.residencyCheckFailed
+          process.stdout.write(`\n\x1b[31m  ✗ JOB INELIGIBLE — geo-restricted (Turkey not in hiring locations)\x1b[0m\n`)
+          process.stdout.write(`\x1b[31m  Question: "${question}"\x1b[0m\n`)
+          process.stdout.write(`\x1b[31m  Options: ${options.slice(0, 8).join(', ')}\x1b[0m\n`)
+          const evidence = `Residency question: "${question}" — options: ${options.join(', ')}`
+          try {
+            await markJobIneligible(job.id, evidence)
+            process.stdout.write(`  ✓ Marked ineligible in DB.\n`)
+          } catch (err) {
+            process.stdout.write(`  Warning: failed to mark ineligible: ${err}\n`)
+          }
+          continue
         }
 
         printFillSummary(fillResult)

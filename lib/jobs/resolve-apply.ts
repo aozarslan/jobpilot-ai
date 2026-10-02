@@ -64,6 +64,59 @@ export function isAggregatorUrl(url: string): boolean {
   } catch { return false }
 }
 
+/** Known third-party aggregator board tokens that host jobs for multiple companies. */
+const KNOWN_AGGREGATOR_BOARD_TOKENS = new Set([
+  'remotewoman', 'climatebase', 'diverse-recruiters', 'jobs-for-humanity',
+  'disabledperson', 'include', 'techforgood', 'mypath', 'ycombinator',
+])
+
+/** Extract the ATS board token (first path segment) from a job board URL. */
+function extractBoardToken(url: string): string | null {
+  try {
+    const parts = new URL(url).pathname.split('/').filter(Boolean)
+    return parts[0]?.toLowerCase() ?? null
+  } catch { return null }
+}
+
+/**
+ * Returns true if the ATS board URL's token plausibly belongs to the given company.
+ * Rejects known aggregator board tokens and tokens that share no words with the company name.
+ */
+export function boardTokenMatchesCompany(url: string, companyName: string): boolean {
+  const token = extractBoardToken(url)
+  if (!token) return true // can't determine, assume ok
+
+  // Known aggregator board tokens always belong to a third party
+  if (KNOWN_AGGREGATOR_BOARD_TOKENS.has(token)) return false
+
+  const normToken   = token.replace(/[^a-z0-9]/g, '')
+  const normCompany = companyName.toLowerCase().replace(/[^a-z0-9]/g, '')
+
+  // Direct containment (handles platformsh ↔ platform.sh, ashbyhq ↔ ashby, etc.)
+  if (normToken.length >= 4 && (normToken.includes(normCompany.slice(0, 8)) || normCompany.includes(normToken.slice(0, 8)))) {
+    return true
+  }
+
+  // Word-level match: any significant word (≥ 4 chars) from company name appears in token
+  const words = companyName.toLowerCase().split(/[\s\-\.\/]+/).filter(w => w.length >= 4)
+  return words.some(w => {
+    const wn = w.replace(/[^a-z0-9]/g, '')
+    return normToken.includes(wn) || wn.includes(normToken)
+  })
+}
+
+/**
+ * Normalize a job title for comparison: lowercase, strip seniority prefixes, remove punctuation.
+ */
+function normalizeTitle(title: string): string {
+  return title
+    .toLowerCase()
+    .replace(/\b(senior|sr\.?|junior|jr\.?|staff|principal|lead|head of|mid[\-\s]?level)\b/g, '')
+    .replace(/[^a-z0-9\s]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 /**
  * Canonical apply URL for a job.
  * - ATS-source jobs: apply_url is already a direct ATS link → return apply_url
@@ -138,14 +191,19 @@ export async function resolveAggregatorApplyUrls(db: any): Promise<{
     if (url) companyBoardUrlMap.set(c.name.toLowerCase().trim(), { url, source: c.ats_type })
   }
 
-  // Pre-fetch one ATS-source apply URL per company (from direct non-aggregator, non-manual jobs)
+  // Pre-fetch one ATS-source apply URL per company+title (from direct non-aggregator, non-manual jobs)
+  // Key: "company_name_lower|normalized_title" — ensures case (a2) only matches same-title jobs,
+  // never a different job at the same company (which would redirect the user to the wrong form).
   const atsJobRows = await db
-    .select({ company_name: jobs.company_name, apply_url: jobs.apply_url })
+    .select({ company_name: jobs.company_name, apply_url: jobs.apply_url, title: jobs.title })
     .from(jobs)
     .where(not(inArray(jobs.source, [...AGGREGATOR_SOURCES, 'manual'])))
-  const atsByCompany = new Map<string, string>()
+  const atsByCompanyTitle = new Map<string, string>()
   for (const j of atsJobRows) {
-    if (j.apply_url) atsByCompany.set(j.company_name.toLowerCase().trim(), j.apply_url)
+    if (j.apply_url) {
+      const key = `${j.company_name.toLowerCase().trim()}|${normalizeTitle(j.title)}`
+      atsByCompanyTitle.set(key, j.apply_url)
+    }
   }
 
   let resolved  = 0
@@ -167,9 +225,9 @@ export async function resolveAggregatorApplyUrls(db: any): Promise<{
       continue
     }
 
-    // ── (b) apply_url is a known ATS domain ──────────────────────────────────
+    // ── (b) apply_url is a known ATS domain — verify board token belongs to company ──
     const atsSource = job.apply_url ? detectAtsSource(job.apply_url) : null
-    if (atsSource) {
+    if (atsSource && boardTokenMatchesCompany(job.apply_url!, job.company_name)) {
       await db.update(jobs)
         .set({ direct_apply_url: job.apply_url, direct_apply_source: atsSource })
         .where(eq(jobs.id, job.id))
@@ -196,9 +254,12 @@ export async function resolveAggregatorApplyUrls(db: any): Promise<{
       continue
     }
 
-    // ── (a2) Existing ATS job at this company in our DB ──────────────────────
-    const existingUrl = atsByCompany.get(companyKey)
-    if (existingUrl) {
+    // ── (a2) Identical job (same company + normalized title) in our ATS DB ───
+    // Only matches same title to avoid linking to a different job's form.
+    // Also validates the board token belongs to the company (not an aggregator board).
+    const a2Key = `${companyKey}|${normalizeTitle(job.title)}`
+    const existingUrl = atsByCompanyTitle.get(a2Key)
+    if (existingUrl && boardTokenMatchesCompany(existingUrl, job.company_name)) {
       const src = detectAtsSource(existingUrl) ?? 'ats_existing'
       await db.update(jobs)
         .set({ direct_apply_url: existingUrl, direct_apply_source: src })

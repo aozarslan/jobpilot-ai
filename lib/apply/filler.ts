@@ -15,10 +15,36 @@ const FIELD_MAP: Record<keyof Omit<ProfileData, 'answer_bank' | 'full_name'>, st
   github_url:   ['github', 'github url', 'github profile'],
 }
 
+// Keys that produce text/country/numeric values — not appropriate for radio groups (yes/no options)
+const RADIO_UNSAFE_KEYS = new Set([
+  'country', 'location_timezone', 'salary_expectations',
+  'notice_period', 'heard_about', 'english_level', 'earliest_start_date',
+])
+
+// Visa/immigration/authorization-sensitive question patterns.
+// Questions matching these should NEVER be auto-filled from profile values — only from
+// exact answer-bank keys (work_authorization, visa_sponsorship_needed, etc.) or user input.
+export const VISA_SENSITIVE_PATTERNS = [
+  'visa', 'sponsor', 'sponsorship',
+  'authorized to work', 'authorised to work',
+  'work authorization', 'work authorisation',
+  'work permit', 'right to work', 'work eligib',
+  'employment eligib', 'immigration',
+  'require.*work', 'need.*sponsor',
+]
+
+/** Returns true if the field label is about visa/immigration/work authorization. */
+export function isVisaSensitiveQuestion(labelText: string): boolean {
+  const norm = labelText.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').trim()
+  return VISA_SENSITIVE_PATTERNS.some(p => {
+    try { return new RegExp(p).test(norm) } catch { return norm.includes(p) }
+  })
+}
+
 // Answer bank keys → label patterns
 const ANSWER_BANK_FIELD_MAP: Record<string, string[]> = {
   work_authorization:      ['authorized to work', 'work authorization', 'legally authorized', 'right to work'],
-  visa_sponsorship_needed: ['require sponsorship', 'need visa sponsorship', 'will you require', 'visa sponsorship required'],
+  visa_sponsorship_needed: ['require sponsorship', 'need visa sponsorship', 'will you require', 'visa sponsorship required', 'visa sponsorship'],
   relocation_willing:      ['willing to relocate', 'open to relocation', 'relocation'],
   earliest_start_date:     ['start date', 'available start', 'when can you start', 'earliest start'],
   english_level:           ['english proficiency', 'english level', 'english skills'],
@@ -49,6 +75,8 @@ function normalize(s: string): string {
  * Returns the value to fill, or null if no match.
  * Long labels (> 80 chars) are essay questions, not simple fields — skip.
  * Uses whole-word matching to avoid substring false positives (e.g. "city" in "ethnicity").
+ * Visa-sensitive questions never get profile values (profile.location = "Istanbul, Türkiye"
+ * must not appear in a work-authorization field).
  */
 export function matchFieldToProfile(
   labelText: string,
@@ -56,6 +84,9 @@ export function matchFieldToProfile(
 ): string | null {
   // Long labels are essay questions or paragraphs, not simple identity fields
   if (labelText.length > 80) return null
+
+  // Visa/immigration questions: never auto-fill from profile
+  if (isVisaSensitiveQuestion(labelText)) return null
 
   // Pad with spaces for whole-word boundary matching
   const norm = ` ${normalize(labelText)} `
@@ -84,14 +115,22 @@ export function matchFieldToProfile(
 /**
  * Try to match a form field label to an answer bank entry.
  * Returns { key, value } or null.
+ *
+ * @param fieldType - the HTML field type context.
+ *   'radio' → skips keys that produce text/country/numeric values (RADIO_UNSAFE_KEYS),
+ *             because a radio group with yes/no options must never receive "Turkey" etc.
  */
 export function matchFieldToAnswerBank(
   labelText: string,
-  answerBank: Record<string, string>
+  answerBank: Record<string, string>,
+  fieldType?: 'text' | 'select' | 'radio' | 'combobox'
 ): { key: string; value: string } | null {
   const norm = normalize(labelText)
 
   for (const [key, patterns] of Object.entries(ANSWER_BANK_FIELD_MAP)) {
+    // Radio groups: skip keys that produce non-boolean text values
+    if (fieldType === 'radio' && RADIO_UNSAFE_KEYS.has(key)) continue
+
     for (const pattern of patterns) {
       if (norm.includes(normalize(pattern))) {
         const value = answerBank[key]

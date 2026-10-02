@@ -42,6 +42,7 @@ export interface FillResult {
   skipped: SkippedField[]
   answerBankUpdates: Record<string, string>
   aiPolicyDetected?: string
+  residencyCheckFailed?: { question: string; options: string[] }
 }
 
 export abstract class BaseAdapter {

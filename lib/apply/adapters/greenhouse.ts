@@ -162,9 +162,16 @@ export class GreenhouseAdapter extends BaseAdapter {
     }
 
     // ── Custom questions ──────────────────────────────────────────────────────
-    await this.fillCustomQuestions(
+    const residencyFail = await this.fillCustomQuestions(
       page, job, profile, answerBank, answerBankUpdates, filled, asked, skipped, aiPolicyMode
     )
+    if (residencyFail) {
+      return {
+        filled, asked, skipped, answerBankUpdates,
+        aiPolicyDetected: policyScan.found ? policyScan.policyText : undefined,
+        residencyCheckFailed: residencyFail,
+      }
+    }
 
     // ── Education section (ask for confirmation before filling) ───────────────
     await this.fillEducationSection(page, answerBank, answerBankUpdates, filled, asked, skipped)
@@ -327,7 +334,7 @@ export class GreenhouseAdapter extends BaseAdapter {
     asked: FilledField[],
     skipped: SkippedField[],
     aiPolicyMode: boolean
-  ): Promise<void> {
+  ): Promise<{ question: string; options: string[] } | null> {
     const handledSelectors = ['#first_name', '#last_name', '#email', '#phone', '#job_application_location', '#linkedin_profile']
     const inputs = await page.locator('input[type="text"], input[type="url"], input[type="number"], textarea').all()
     const selects = await page.locator('select').all()
@@ -433,7 +440,7 @@ export class GreenhouseAdapter extends BaseAdapter {
       const labelText = await this.getLabelText(page, select)
       if (!labelText) continue
 
-      const abMatch = matchFieldToAnswerBank(labelText, answerBank)
+      const abMatch = matchFieldToAnswerBank(labelText, answerBank, 'select')
       if (abMatch) {
         try {
           await select.selectOption({ label: abMatch.value })
@@ -473,7 +480,7 @@ export class GreenhouseAdapter extends BaseAdapter {
     for (const group of radioGroups) {
       const { name, labelText, options } = group
 
-      const abMatch = matchFieldToAnswerBank(labelText, answerBank)
+      const abMatch = matchFieldToAnswerBank(labelText, answerBank, 'radio')
       if (abMatch) {
         try {
           const radio = page.locator(`input[type="radio"][name="${name}"][value="${abMatch.value}"]`)
@@ -503,6 +510,19 @@ export class GreenhouseAdapter extends BaseAdapter {
       } else {
         skipped.push({ label: labelText, reason: 'User skipped radio group' })
       }
+    }
+
+    // ── Residency / hiring-locations eligibility check ───────────────────────
+    // If a select/combobox asks "do you reside in our hiring locations?" and
+    // Turkey/Türkiye is not among the options, the job is geo-restricted.
+    const residencyResult = await this.checkResidencyEligibility(page)
+    if (residencyResult) {
+      process.stdout.write(`\n\x1b[31m  ✗ RESIDENCY CHECK FAILED\x1b[0m\n`)
+      process.stdout.write(`\x1b[31m  Question: "${residencyResult.question}"\x1b[0m\n`)
+      process.stdout.write(`\x1b[31m  Listed locations: ${residencyResult.options.slice(0, 8).join(', ')}${residencyResult.options.length > 8 ? '…' : ''}\x1b[0m\n`)
+      process.stdout.write(`\x1b[31m  Turkey/Türkiye is NOT in the list — job is geo-restricted.\x1b[0m\n`)
+      // Return residency failure signal to caller (fill() will build the full FillResult)
+      return residencyResult
     }
 
     // ── Checkbox groups (multi-select) ────────────────────────────────────────
@@ -595,6 +615,8 @@ export class GreenhouseAdapter extends BaseAdapter {
         skipped.push({ label: labelText, reason: 'User chose not to check' })
       }
     }
+
+    return null
   }
 
   private async getRadioGroups(
@@ -825,5 +847,73 @@ export class GreenhouseAdapter extends BaseAdapter {
 
   private slugify(text: string): string {
     return text.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 50)
+  }
+
+  /**
+   * Scan the current page for residency/location eligibility questions.
+   * Returns { question, options } if a question excludes Turkey/Türkiye, else null.
+   */
+  private async checkResidencyEligibility(
+    page: Page
+  ): Promise<{ question: string; options: string[] } | null> {
+    const RESIDENCY_PATTERNS = [
+      'reside', 'residence', 'residing', 'remain in',
+      'hiring location', 'eligible location', 'authorized location',
+      'work location', 'based in our', 'located in our',
+    ]
+    const TURKEY_TERMS = ['turkey', 'türkiye', 'istanbul', 'tr', 'turkish']
+
+    // Check select dropdowns
+    const selects = await page.locator('select').all()
+    for (const select of selects) {
+      const labelText = (await this.getLabelText(page, select)).toLowerCase()
+      if (!RESIDENCY_PATTERNS.some(p => labelText.includes(p))) continue
+
+      const opts = await select.locator('option').allTextContents()
+      const filteredOpts = opts.map(o => o.trim()).filter(Boolean)
+      if (filteredOpts.length < 2) continue
+
+      const hasTurkey = filteredOpts.some(o => TURKEY_TERMS.some(t => o.toLowerCase().includes(t)))
+      if (!hasTurkey) {
+        return { question: await this.getLabelText(page, select), options: filteredOpts }
+      }
+    }
+
+    // Check radio groups
+    try {
+      const radioResult = await page.evaluate(() => {
+        const patterns = [
+          'reside', 'residence', 'residing', 'remain in',
+          'hiring location', 'eligible location', 'authorized location',
+          'work location', 'based in our', 'located in our',
+        ]
+        const turkeyTerms = ['turkey', 'türkiye', 'istanbul', 'turkish']
+        const radios = document.querySelectorAll('input[type="radio"]')
+        const groups: Record<string, { label: string; values: string[] }> = {}
+        for (const r of radios) {
+          const name = (r as HTMLInputElement).name
+          if (!name) continue
+          if (!groups[name]) {
+            const fieldset = r.closest('fieldset')
+            const legend = fieldset?.querySelector('legend')?.textContent?.trim() ?? ''
+            const parent = r.closest('.field, .form-field, div[class*="field"]')
+            const lbl = parent?.querySelector('label:not([for]), .label, h4, h5')?.textContent?.trim() ?? legend
+            groups[name] = { label: lbl.toLowerCase(), values: [] }
+          }
+          const val = (r as HTMLInputElement).value
+          if (val) groups[name].values.push(val)
+        }
+        for (const g of Object.values(groups)) {
+          if (!patterns.some(p => g.label.includes(p))) continue
+          if (g.values.length < 2) continue
+          const hasTurkey = g.values.some(v => turkeyTerms.some(t => v.toLowerCase().includes(t)))
+          if (!hasTurkey) return { question: g.label, options: g.values }
+        }
+        return null
+      })
+      if (radioResult) return radioResult
+    } catch { /* best-effort */ }
+
+    return null
   }
 }
