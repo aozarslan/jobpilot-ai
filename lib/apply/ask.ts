@@ -51,3 +51,25 @@ export async function askReviewAction(): Promise<'submitted' | 'skip' | 'quit'> 
     process.stdout.write('  Please enter s, k, or q.\n')
   }
 }
+
+/**
+ * Show a Claude-generated answer and let the user accept, edit inline, or skip.
+ * Returns the final answer string, or null to skip.
+ *
+ * UX:
+ *   [generated text preview]
+ *   Press Enter to accept · type your edit · "s" to skip:
+ */
+export async function askGeneratedAnswer(fieldLabel: string, generated: string): Promise<string | null> {
+  process.stdout.write(`\n  Generated answer for "${fieldLabel}":\n`)
+  process.stdout.write('  ' + '─'.repeat(54) + '\n')
+  const preview = generated.length > 500 ? generated.slice(0, 500) + '…' : generated
+  for (const line of preview.split('\n')) {
+    process.stdout.write(`  ${line}\n`)
+  }
+  process.stdout.write('  ' + '─'.repeat(54) + '\n')
+  const input = await ask('  Press Enter to accept · type your edit · "s" to skip:')
+  if (input.toLowerCase().trim() === 's') return null
+  if (input.trim() === '') return generated
+  return input.trim()
+}

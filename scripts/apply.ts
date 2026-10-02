@@ -133,12 +133,13 @@ async function main(): Promise<void> {
       // Detect adapter
       const adapter = detectAdapter(applyUrl)
 
-      // Fetch CV
+      // Fetch CV — save with professional filename (shown in ATS upload widget)
       process.stdout.write(`  Fetching CV (${job.cv_variant})...\n`)
       let cvPath: string
       try {
         const cvBuf = await getCV(job.cv_variant)
-        cvPath = path.join(PROFILE_DIR, `cv_${job.cv_variant}.pdf`)
+        const cvFilename = job.cv_variant === 'tr' ? 'Ali_Ozarslan_CV_TR.pdf' : 'Ali_Ozarslan_CV.pdf'
+        cvPath = path.join(PROFILE_DIR, cvFilename)
         fs.writeFileSync(cvPath, cvBuf)
         process.stdout.write(`  CV saved to ${cvPath}\n`)
       } catch (err) {
@@ -198,13 +199,64 @@ async function main(): Promise<void> {
         }
       }
 
-      // User review prompt
+      // ── Required-field audit ───────────────────────────────────────────────
+      // Scan the page for required inputs/selects/textareas that are still empty.
+      let emptyRequired: string[] = []
+      try {
+        emptyRequired = await page.evaluate(() => {
+          const fields = [
+            ...document.querySelectorAll('[required], [aria-required="true"]'),
+          ] as (HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement)[]
+          return fields
+            .filter(el => {
+              if (el.type === 'hidden' || el.type === 'submit' || el.type === 'button') return false
+              return !el.value?.trim()
+            })
+            .map(el => {
+              const id = el.id
+              const labelEl = id ? document.querySelector(`label[for="${id}"]`) : null
+              const parent = el.closest('.field, .form-field, [class*="field"], [class*="question"], div')
+              const text = (
+                labelEl?.textContent ??
+                parent?.querySelector('label, p, strong, b, h4, h5')?.textContent ??
+                el.name ??
+                '?'
+              ).trim().replace(/\s+/g, ' ')
+              return text.slice(0, 70)
+            })
+            .filter(Boolean)
+        })
+      } catch { /* best-effort */ }
+
+      if (emptyRequired.length > 0) {
+        process.stdout.write('\n\x1b[31m  ✗ REQUIRED FIELDS STILL EMPTY:\x1b[0m\n')
+        emptyRequired.forEach(f => process.stdout.write(`\x1b[31m    • ${f}\x1b[0m\n`))
+      } else {
+        process.stdout.write('\n  \x1b[32m✓ All detected required fields are filled.\x1b[0m\n')
+      }
+
+      // ── User review prompt ────────────────────────────────────────────────
       process.stdout.write('\n  Review the form in the browser. When ready:\n')
       process.stdout.write('    [s] I submitted it   [k] Skip this job   [q] Quit\n')
 
       const action = await askReviewAction()
 
       if (action === 'submitted') {
+        // Guard: require explicit confirmation if required fields are still empty
+        if (emptyRequired.length > 0) {
+          process.stdout.write('\n\x1b[33m  ⚠ The following required fields are still empty:\x1b[0m\n')
+          emptyRequired.forEach(f => process.stdout.write(`\x1b[33m    • ${f}\x1b[0m\n`))
+          const confirmed = await askConfirm('  Mark as submitted anyway?')
+          if (!confirmed) {
+            process.stdout.write('  Cancelled — go back and fill the missing fields.\n')
+            process.stdout.write('    [s] I submitted it   [k] Skip this job   [q] Quit\n')
+            const action2 = await askReviewAction()
+            if (action2 === 'skip') { process.stdout.write('  Skipped.\n'); continue }
+            if (action2 === 'quit') { process.stdout.write('Quitting.\n'); await context.close(); process.exit(0) }
+            // 's' again means user went and filled them
+          }
+        }
+
         const dateStr = new Date().toISOString().slice(0, 10)
         const safeName = job.company_name.replace(/[^a-z0-9]/gi, '-').toLowerCase()
         const screenshotFilename = `${safeName}-${dateStr}.png`

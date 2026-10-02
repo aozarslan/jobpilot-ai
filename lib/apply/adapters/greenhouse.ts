@@ -13,7 +13,7 @@ import {
   matchFieldToAnswerBank,
   findAnswerBankKey,
 } from '../filler'
-import { ask, askChoice, askConfirm } from '../ask'
+import { ask, askChoice, askGeneratedAnswer } from '../ask'
 import { generateCustomAnswer } from '../api-client'
 
 export class GreenhouseAdapter extends BaseAdapter {
@@ -52,17 +52,43 @@ export class GreenhouseAdapter extends BaseAdapter {
     // ── Fill known fields by ID ───────────────────────────────────────────────
 
     // First name
-    await this.fillById(page, '#first_name', profile.first_name, 'First Name', filled)
+    await this.fillById(page, '#first_name', profile.first_name, 'First Name', filled, asked, skipped)
     // Last name
-    await this.fillById(page, '#last_name', profile.last_name, 'Last Name', filled)
+    await this.fillById(page, '#last_name', profile.last_name, 'Last Name', filled, asked, skipped)
     // Email
-    await this.fillById(page, '#email', profile.email, 'Email', filled)
+    await this.fillById(page, '#email', profile.email, 'Email', filled, asked, skipped)
     // Phone
-    await this.fillById(page, '#phone', profile.phone, 'Phone', filled)
-    // Location
-    await this.fillById(page, '#job_application_location', profile.location, 'Location', filled)
+    await this.fillById(page, '#phone', profile.phone, 'Phone', filled, asked, skipped)
+
+    // Location — Greenhouse uses an autocomplete combobox for this field
+    const locEl = page.locator('#job_application_location')
+    if (await locEl.count() > 0) {
+      const comboVal = await this.fillCombobox(
+        page, locEl,
+        [profile.location, 'Istanbul', 'Turkey'].filter(Boolean),
+        'Location', filled, 'profile'
+      )
+      if (!comboVal) {
+        // Combobox had no dropdown — try plain fill
+        const ok = await locEl.fill(profile.location).then(() => true).catch(() => false)
+        if (ok && profile.location) {
+          filled.push({ label: 'Location', value: profile.location, source: 'profile' })
+        } else {
+          process.stdout.write('\n  Required field: "Location"\n')
+          const userVal = await ask('  Your location (e.g. Istanbul, Türkiye):')
+          if (userVal) {
+            await locEl.fill(userVal).catch(() => {})
+            asked.push({ label: 'Location', value: userVal, source: 'user_input' })
+            answerBankUpdates['location_city'] = userVal
+          } else {
+            skipped.push({ label: 'Location', reason: 'User skipped' })
+          }
+        }
+      }
+    }
+
     // LinkedIn
-    await this.fillById(page, '#linkedin_profile', profile.linkedin_url, 'LinkedIn', filled)
+    await this.fillById(page, '#linkedin_profile', profile.linkedin_url, 'LinkedIn', filled, asked, skipped)
 
     // ── Resume upload ─────────────────────────────────────────────────────────
     const resumeUploaded = await this.uploadFile(
@@ -108,23 +134,42 @@ export class GreenhouseAdapter extends BaseAdapter {
 
   // ── Helpers ─────────────────────────────────────────────────────────────────
 
+  /**
+   * Fill a field by CSS selector. If the field has a value (profile or answer bank), fills it.
+   * If no value is available and the field is present, asks the user.
+   */
   private async fillById(
     page: Page,
     selector: string,
     value: string,
     label: string,
-    filled: FilledField[]
-  ): Promise<boolean> {
-    if (!value) return false
-    try {
-      const el = page.locator(selector)
-      const count = await el.count()
-      if (count === 0) return false
-      await el.fill(value)
-      filled.push({ label, value, source: 'profile' })
-      return true
-    } catch {
-      return false
+    filled: FilledField[],
+    asked: FilledField[],
+    skipped: SkippedField[]
+  ): Promise<void> {
+    const el = page.locator(selector)
+    if (await el.count() === 0) return  // field not on this form, ignore silently
+
+    if (value) {
+      try {
+        await el.fill(value)
+        filled.push({ label, value, source: 'profile' })
+        return
+      } catch { /* fall through to ask */ }
+    }
+
+    // Field is present but we have no value — ask
+    process.stdout.write(`\n  Required field: "${label}"\n`)
+    const userVal = await ask('  Your answer (or press Enter to skip):')
+    if (userVal) {
+      try {
+        await el.fill(userVal)
+        asked.push({ label, value: userVal, source: 'user_input' })
+      } catch {
+        skipped.push({ label, reason: 'fill() threw after user input' })
+      }
+    } else {
+      skipped.push({ label, reason: 'User skipped' })
     }
   }
 
@@ -135,10 +180,8 @@ export class GreenhouseAdapter extends BaseAdapter {
     fieldLabel: string,
     filled: FilledField[]
   ): Promise<boolean> {
-    // Try to find a file input near a label containing any of the hints
     const fileInputs = await page.locator('input[type="file"]').all()
     for (const input of fileInputs) {
-      // Get surrounding text to check label
       const labelText = await this.getLabelText(page, input)
       const norm = labelText.toLowerCase()
       const matches = labelHints.some(hint => norm.includes(hint))
@@ -190,15 +233,9 @@ export class GreenhouseAdapter extends BaseAdapter {
     locator: any
   ): Promise<string> {
     try {
-      // Check aria-label
       const ariaLabel = await locator.getAttribute('aria-label')
       if (ariaLabel) return ariaLabel
 
-      // Check placeholder
-      const placeholder = await locator.getAttribute('placeholder')
-      if (placeholder) return placeholder
-
-      // Check id → find label[for=id]
       const id = await locator.getAttribute('id')
       if (id) {
         const label = page.locator(`label[for="${id}"]`)
@@ -206,7 +243,6 @@ export class GreenhouseAdapter extends BaseAdapter {
         if (count > 0) return await label.first().innerText()
       }
 
-      // Check parent div for label
       const parentLabel = await locator.evaluate((el: Element) => {
         const parent = el.closest('.field, .form-field, .application-field, div')
         if (!parent) return ''
@@ -214,6 +250,10 @@ export class GreenhouseAdapter extends BaseAdapter {
         return label?.textContent?.trim() ?? ''
       })
       if (parentLabel) return parentLabel
+
+      // placeholder as last resort
+      const placeholder = await locator.getAttribute('placeholder')
+      if (placeholder) return placeholder
     } catch {
       // ignore
     }
@@ -247,13 +287,12 @@ export class GreenhouseAdapter extends BaseAdapter {
     asked: FilledField[],
     skipped: SkippedField[]
   ): Promise<void> {
-    // Get all inputs and textareas not already handled
     const handledSelectors = ['#first_name', '#last_name', '#email', '#phone', '#job_application_location', '#linkedin_profile']
     const inputs = await page.locator('input[type="text"], input[type="url"], input[type="number"], textarea').all()
     const selects = await page.locator('select').all()
     const radioGroups = await this.getRadioGroups(page)
 
-    // Text/URL inputs
+    // Text/URL inputs and textareas
     for (const input of inputs) {
       const id = await input.getAttribute('id')
       if (id && handledSelectors.includes(`#${id}`)) continue
@@ -266,7 +305,7 @@ export class GreenhouseAdapter extends BaseAdapter {
       const tagName = await input.evaluate((el: Element) => el.tagName.toLowerCase())
       const isTextarea = tagName === 'textarea'
 
-      // Try profile match
+      // Profile match (80-char guard in matchFieldToProfile prevents essay question false matches)
       const profileValue = matchFieldToProfile(labelText, profile)
       if (profileValue) {
         try {
@@ -276,7 +315,7 @@ export class GreenhouseAdapter extends BaseAdapter {
         } catch { /* ignore */ }
       }
 
-      // Try answer bank match
+      // Answer bank match
       const abMatch = matchFieldToAnswerBank(labelText, answerBank)
       if (abMatch) {
         try {
@@ -286,22 +325,22 @@ export class GreenhouseAdapter extends BaseAdapter {
         } catch { /* ignore */ }
       }
 
-      // Long textarea → generate or ask
+      // Textarea (any length) → generate → accept/edit/skip → or ask
       if (isTextarea) {
         const generated = await generateCustomAnswer(labelText, job.title, job.company_name)
         if (generated) {
-          process.stdout.write(`\n  Generated answer for "${labelText}":\n  ${generated.slice(0, 120)}...\n`)
-          const accept = await askConfirm('  Accept this answer?')
-          if (accept) {
+          const answer = await askGeneratedAnswer(labelText, generated)
+          if (answer !== null) {
             try {
-              await input.fill(generated)
-              filled.push({ label: labelText, value: generated, source: 'generated' })
+              await input.fill(answer)
+              filled.push({ label: labelText, value: answer, source: answer === generated ? 'generated' : 'user_input' })
               continue
             } catch { /* ignore */ }
           }
+        } else {
+          // Generation failed — ask user
+          process.stdout.write(`\n  Open-ended question: "${labelText}"\n`)
         }
-        // Ask user to type
-        process.stdout.write(`\n  Open-ended question: "${labelText}"\n`)
         const userVal = await ask('  Your answer (or press Enter to skip):')
         if (userVal) {
           try {
@@ -316,7 +355,7 @@ export class GreenhouseAdapter extends BaseAdapter {
         continue
       }
 
-      // Short text input unknown → ask
+      // Short text input — ask if required, otherwise skip
       const required = await input.getAttribute('required')
       if (required !== null) {
         process.stdout.write(`\n  Required field: "${labelText}"\n`)
@@ -341,7 +380,6 @@ export class GreenhouseAdapter extends BaseAdapter {
       const labelText = await this.getLabelText(page, select)
       if (!labelText) continue
 
-      // Try answer bank
       const abMatch = matchFieldToAnswerBank(labelText, answerBank)
       if (abMatch) {
         try {
@@ -349,7 +387,6 @@ export class GreenhouseAdapter extends BaseAdapter {
           filled.push({ label: labelText, value: abMatch.value, source: 'answer_bank' })
           continue
         } catch {
-          // Try value match
           try {
             await select.selectOption({ value: abMatch.value })
             filled.push({ label: labelText, value: abMatch.value, source: 'answer_bank' })
@@ -358,7 +395,6 @@ export class GreenhouseAdapter extends BaseAdapter {
         }
       }
 
-      // Get available options and ask user
       const options = await select.locator('option').allTextContents()
       const filteredOptions = options.filter(o => o.trim() && o.trim() !== '--' && o.trim() !== 'Select...')
       if (filteredOptions.length === 0) {
@@ -407,7 +443,6 @@ export class GreenhouseAdapter extends BaseAdapter {
           if (await radio.count() > 0) {
             await radio.first().check()
           } else {
-            // Try by label text
             await page.locator(`input[type="radio"][name="${name}"]`).filter({ hasText: chosen }).first().check()
           }
           asked.push({ label: labelText, value: chosen, source: 'user_input' })
@@ -432,7 +467,6 @@ export class GreenhouseAdapter extends BaseAdapter {
           const name = (radio as HTMLInputElement).name
           if (!name) continue
           if (!groups[name]) {
-            // Find the group label
             const fieldset = radio.closest('fieldset')
             const legend = fieldset?.querySelector('legend')?.textContent?.trim() ?? ''
             const parentDiv = radio.closest('.field, .form-field, .question-field, div[class*="field"]')

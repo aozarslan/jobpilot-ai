@@ -26,6 +26,7 @@ const ANSWER_BANK_FIELD_MAP: Record<string, string[]> = {
   salary_expectations:     ['salary', 'expected salary', 'compensation', 'salary expectations', 'desired salary'],
   heard_about:             ['how did you hear', 'referral', 'how did you find'],
   location_timezone:       ['timezone', 'time zone', 'what timezone'],
+  country:                 ['country of permanent residence', 'country of residence', 'country of work', 'current country', 'country'],
   eeo_race:                ['race', 'ethnicity', 'eeo'],
   eeo_gender:              ['gender', 'sex', 'pronouns'],
   eeo_veteran:             ['veteran', 'military'],

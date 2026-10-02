@@ -1,6 +1,6 @@
 /**
  * Ashby ATS adapter.
- * Supports: jobs.ashbyhq.com/{company}/application
+ * Supports: jobs.ashbyhq.com/{company}/{id} — navigates to {url}/application
  */
 import type { Page } from 'playwright'
 import * as fs from 'fs'
@@ -13,7 +13,7 @@ import {
   matchFieldToAnswerBank,
   findAnswerBankKey,
 } from '../filler'
-import { ask, askChoice, askConfirm } from '../ask'
+import { ask, askChoice, askGeneratedAnswer } from '../ask'
 import { generateCustomAnswer } from '../api-client'
 
 export class AshbyAdapter extends BaseAdapter {
@@ -36,8 +36,8 @@ export class AshbyAdapter extends BaseAdapter {
     const skipped: SkippedField[] = []
     const answerBankUpdates: Record<string, string> = {}
 
-    const baseUrl = (job.direct_apply_url ?? job.apply_url ?? '').replace(/\/$/, '')
     // Ashby job pages show a description; the form lives at {url}/application
+    const baseUrl = (job.direct_apply_url ?? job.apply_url ?? '').replace(/\/$/, '')
     const applyUrl = baseUrl.includes('/application') ? baseUrl : `${baseUrl}/application`
     await page.goto(applyUrl, { waitUntil: 'domcontentloaded', timeout: 30000 })
 
@@ -66,6 +66,50 @@ export class AshbyAdapter extends BaseAdapter {
       const labelText = await this.getLabelText(page, input)
       if (!labelText) continue
 
+      // Check if this is a combobox (country/location autocomplete)
+      const role = await input.getAttribute('role')
+      const ariaAutocomplete = await input.getAttribute('aria-autocomplete')
+      const placeholder = await input.getAttribute('placeholder') ?? ''
+      const isCombobox = role === 'combobox' || ariaAutocomplete !== null || placeholder.toLowerCase().includes('start typing')
+
+      if (isCombobox) {
+        // Try answer bank first
+        const abMatch = matchFieldToAnswerBank(labelText, answerBank)
+        if (abMatch) {
+          const selected = await this.fillCombobox(page, input, [abMatch.value], labelText, filled, 'answer_bank')
+          if (selected) continue
+        }
+
+        // Try profile location as country candidate
+        const profileVal = matchFieldToProfile(labelText, profile)
+        const candidates = profileVal
+          ? [profileVal, 'Turkey', 'Türkiye']
+          : ['Turkey', 'Türkiye']
+        const selected = await this.fillCombobox(page, input, candidates, labelText, filled, profileVal ? 'profile' : 'answer_bank')
+        if (selected) {
+          answerBankUpdates[findAnswerBankKey(labelText) ?? 'country'] = selected
+          continue
+        }
+
+        // Combobox but no match found — ask user
+        process.stdout.write(`\n  Required combobox: "${labelText}"\n`)
+        const userVal = await ask('  Type a value to search, or press Enter to skip:')
+        if (userVal) {
+          const selected2 = await this.fillCombobox(page, input, [userVal], labelText, asked as FilledField[], 'user_input')
+          if (selected2) {
+            answerBankUpdates[findAnswerBankKey(labelText) ?? this.slugify(labelText)] = selected2
+          } else {
+            // Plain fill as last resort
+            await input.fill(userVal).catch(() => {})
+            asked.push({ label: labelText, value: userVal, source: 'user_input' })
+            answerBankUpdates[findAnswerBankKey(labelText) ?? this.slugify(labelText)] = userVal
+          }
+        } else {
+          skipped.push({ label: labelText, reason: 'User skipped combobox' })
+        }
+        continue
+      }
+
       // Profile match
       const profileValue = matchFieldToProfile(labelText, profile)
       if (profileValue) {
@@ -86,7 +130,7 @@ export class AshbyAdapter extends BaseAdapter {
         } catch { /* ignore */ }
       }
 
-      // Required unknown
+      // Required unknown — always ask
       const required = await input.getAttribute('required')
       const ariaRequired = await input.getAttribute('aria-required')
       if (required !== null || ariaRequired === 'true') {
@@ -106,12 +150,12 @@ export class AshbyAdapter extends BaseAdapter {
       }
     }
 
-    // Process textareas
+    // Process textareas (any length → generate → accept/edit/skip → ask)
     for (const ta of allTextareas) {
       const labelText = await this.getLabelText(page, ta)
       if (!labelText) continue
 
-      // Check if it's a cover letter field
+      // Cover letter field
       const normLabel = labelText.toLowerCase()
       if (normLabel.includes('cover letter') && coverLetter) {
         try {
@@ -131,21 +175,21 @@ export class AshbyAdapter extends BaseAdapter {
         } catch { /* ignore */ }
       }
 
-      // Generate answer for open-ended
+      // Generate → accept/edit/skip → ask user
       const generated = await generateCustomAnswer(labelText, job.title, job.company_name)
       if (generated) {
-        process.stdout.write(`\n  Generated answer for "${labelText}":\n  ${generated.slice(0, 120)}...\n`)
-        const accept = await askConfirm('  Accept this answer?')
-        if (accept) {
+        const answer = await askGeneratedAnswer(labelText, generated)
+        if (answer !== null) {
           try {
-            await ta.fill(generated)
-            filled.push({ label: labelText, value: generated, source: 'generated' })
+            await ta.fill(answer)
+            filled.push({ label: labelText, value: answer, source: answer === generated ? 'generated' : 'user_input' })
             continue
           } catch { /* ignore */ }
         }
+      } else {
+        process.stdout.write(`\n  Open-ended question: "${labelText}"\n`)
       }
 
-      process.stdout.write(`\n  Open-ended question: "${labelText}"\n`)
       const userVal = await ask('  Your answer (or press Enter to skip):')
       if (userVal) {
         try {
@@ -239,20 +283,20 @@ export class AshbyAdapter extends BaseAdapter {
         if (await label.count() > 0) return await label.first().innerText()
       }
 
-      // Walk up the DOM looking for a label-like element (covers Ashby's <p> labels too)
+      // Walk up the DOM — covers Ashby's <p> labels above inputs
       const parentLabel = await locator.evaluate((el: Element) => {
         const parent = el.closest('[class*="field"], [class*="question"], [class*="form-item"], div')
         if (!parent) return ''
         const label = parent.querySelector('label, [class*="label"]')
         if (label?.textContent?.trim()) return label.textContent.trim()
-        // Ashby uses <p> or <strong> above inputs
+        // Ashby uses <p> or <strong> as label text
         const p = parent.querySelector('p, strong, b, h3, h4, h5')
         if (p?.textContent?.trim()) return p.textContent.trim()
         return ''
       })
       if (parentLabel) return parentLabel
 
-      // Fall back to placeholder only if nothing else found
+      // Placeholder as last resort
       const placeholder = await locator.getAttribute('placeholder')
       if (placeholder) return placeholder
     } catch {
