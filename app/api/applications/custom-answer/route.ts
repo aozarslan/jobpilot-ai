@@ -29,9 +29,15 @@ export async function POST(req: NextRequest) {
   const context = jobTitle && jobCompany ? ` for the ${jobTitle} role at ${jobCompany}` : ''
 
   const buildPrompt = () =>
-    `You are helping a job applicant answer a form question${context}. Use ONLY facts from the candidate profile below. Do NOT invent experience, numbers, dates, or any claim not in the profile. Write in first person, professional but natural tone. Maximum 120 words — be concise.
+    `You are helping a job applicant answer a form question${context}. Use ONLY facts from the candidate profile below.
 
-Do NOT use any of these phrases: "passionate about", "measurable results", "last few years", "owned end to end", "team player", "hardworking", "exactly the kind of".
+Rules:
+- First person, plain English, concrete details (e.g. Draft War server-authoritative design, Reply2Earn, Halkbank DB work)
+- Varied sentence length — not all short, not all long
+- Do NOT use: "passionate", "leverage", "I am excited to", "delve", "in today's fast-paced world", "measurable results", "owned end to end", "team player", "hardworking", "exactly the kind of", "fast-paced"
+- No em-dash chains (—), no bullet-style lists inside the answer, no closing summary sentence
+- 60–150 words unless the question asks for more
+- Do NOT invent experience, numbers, dates, or employment-type labels not in the profile
 
 CANDIDATE PROFILE:
 ${profileText}
@@ -39,7 +45,7 @@ ${profileText}
 FORM QUESTION:
 ${question.trim()}
 
-Answer (max 120 words, no preamble):`;
+Answer (no preamble, no "Here is my answer:", just the answer):`;
 
   let totalTokens = 0
   let lastViolation: string | null = null
