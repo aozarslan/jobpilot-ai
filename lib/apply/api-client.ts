@@ -108,3 +108,50 @@ export async function generateCustomAnswer(
     return null
   }
 }
+
+export async function translateQuestion(text: string): Promise<string> {
+  try {
+    const res = await apiFetch('/api/apply/translate', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'question', text }),
+    })
+    const json = await res.json() as { translated?: string }
+    return json.translated ?? text
+  } catch {
+    return text
+  }
+}
+
+export async function translateAnswer(
+  turkish_answer: string,
+  english_question: string,
+  job_title?: string,
+  job_company?: string,
+): Promise<{ english: string; backTranslation: string }> {
+  try {
+    const res = await apiFetch('/api/apply/translate', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'answer', turkish_answer, english_question, job_title, job_company }),
+    })
+    const json = await res.json() as { english?: string; back_translation?: string }
+    return { english: json.english ?? '', backTranslation: json.back_translation ?? '' }
+  } catch {
+    return { english: '', backTranslation: '' }
+  }
+}
+
+export async function translateOptions(
+  question: string,
+  options: string[],
+): Promise<{ question: string; options: string[] }> {
+  try {
+    const res = await apiFetch('/api/apply/translate', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'options', question, options }),
+    })
+    const json = await res.json() as { question?: string; options?: string[] }
+    return { question: json.question ?? question, options: json.options ?? options }
+  } catch {
+    return { question, options }
+  }
+}
