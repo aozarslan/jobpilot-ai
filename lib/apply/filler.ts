@@ -41,16 +41,29 @@ function normalize(s: string): string {
 /**
  * Try to match a form field label to a profile value.
  * Returns the value to fill, or null if no match.
+ * Long labels (> 80 chars) are essay questions, not simple fields — skip.
+ * Uses whole-word matching to avoid substring false positives (e.g. "city" in "ethnicity").
  */
 export function matchFieldToProfile(
   labelText: string,
   profile: ProfileData
 ): string | null {
-  const norm = normalize(labelText)
+  // Long labels are essay questions or paragraphs, not simple identity fields
+  if (labelText.length > 80) return null
+
+  // Pad with spaces for whole-word boundary matching
+  const norm = ` ${normalize(labelText)} `
+
+  // Full name: "Name", "Full Name", "Your Name", "Applicant Name"
+  const normTrimmed = norm.trim()
+  if (['name', 'full name', 'your name', 'applicant name'].includes(normTrimmed)) {
+    const fullName = `${profile.first_name} ${profile.last_name}`.trim()
+    if (fullName) return fullName
+  }
 
   for (const [key, patterns] of Object.entries(FIELD_MAP)) {
     for (const pattern of patterns) {
-      if (norm.includes(pattern)) {
+      if (norm.includes(` ${pattern} `) || norm.includes(` ${pattern}*`) || norm.endsWith(` ${pattern}`)) {
         const value = profile[key as keyof typeof FIELD_MAP]
         if (value && typeof value === 'string' && value.trim()) {
           return value

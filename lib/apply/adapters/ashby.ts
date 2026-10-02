@@ -36,14 +36,16 @@ export class AshbyAdapter extends BaseAdapter {
     const skipped: SkippedField[] = []
     const answerBankUpdates: Record<string, string> = {}
 
-    const applyUrl = job.direct_apply_url ?? job.apply_url ?? ''
+    const baseUrl = (job.direct_apply_url ?? job.apply_url ?? '').replace(/\/$/, '')
+    // Ashby job pages show a description; the form lives at {url}/application
+    const applyUrl = baseUrl.includes('/application') ? baseUrl : `${baseUrl}/application`
     await page.goto(applyUrl, { waitUntil: 'domcontentloaded', timeout: 30000 })
 
-    // Wait for form to load
+    // Ashby renders fields without a <form> element — wait for any text input or the Submit button
     try {
-      await page.waitForSelector('form, [data-testid="application-form"], main form', { timeout: 15000 })
+      await page.waitForSelector('input[type="text"], input[type="email"], button:has-text("Submit")', { timeout: 20000 })
     } catch {
-      skipped.push({ label: 'form', reason: 'Ashby form did not load within 15s' })
+      skipped.push({ label: 'form', reason: 'Ashby form did not load within 20s' })
       return { filled, asked, skipped, answerBankUpdates }
     }
 
@@ -231,22 +233,28 @@ export class AshbyAdapter extends BaseAdapter {
       const ariaLabel = await locator.getAttribute('aria-label')
       if (ariaLabel) return ariaLabel
 
-      const placeholder = await locator.getAttribute('placeholder')
-      if (placeholder) return placeholder
-
       const id = await locator.getAttribute('id')
       if (id) {
         const label = page.locator(`label[for="${id}"]`)
         if (await label.count() > 0) return await label.first().innerText()
       }
 
+      // Walk up the DOM looking for a label-like element (covers Ashby's <p> labels too)
       const parentLabel = await locator.evaluate((el: Element) => {
         const parent = el.closest('[class*="field"], [class*="question"], [class*="form-item"], div')
         if (!parent) return ''
         const label = parent.querySelector('label, [class*="label"]')
-        return label?.textContent?.trim() ?? ''
+        if (label?.textContent?.trim()) return label.textContent.trim()
+        // Ashby uses <p> or <strong> above inputs
+        const p = parent.querySelector('p, strong, b, h3, h4, h5')
+        if (p?.textContent?.trim()) return p.textContent.trim()
+        return ''
       })
       if (parentLabel) return parentLabel
+
+      // Fall back to placeholder only if nothing else found
+      const placeholder = await locator.getAttribute('placeholder')
+      if (placeholder) return placeholder
     } catch {
       // ignore
     }
