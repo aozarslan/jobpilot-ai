@@ -4,6 +4,27 @@
 import type { Page, Locator } from 'playwright'
 import type { QueueJob, ProfileData } from '../api-client'
 
+/**
+ * Pure function: find the index of the best-matching option given a list of
+ * dropdown option texts and candidate search strings (tried in order).
+ * Returns the index of the first match, or null if no confident match found.
+ * Does NOT fall back to index 0 — returns null when uncertain.
+ */
+export function matchComboboxOption(optionTexts: string[], candidates: string[]): number | null {
+  for (const candidate of candidates) {
+    const normQ = candidate.toLowerCase().trim()
+    if (!normQ) continue
+    for (let i = 0; i < optionTexts.length; i++) {
+      const normT = optionTexts[i].toLowerCase().trim()
+      if (!normT) continue
+      if (normT.includes(normQ) || normQ.includes(normT)) {
+        return i
+      }
+    }
+  }
+  return null
+}
+
 export interface FilledField {
   label: string
   value: string
@@ -20,6 +41,7 @@ export interface FillResult {
   asked: FilledField[]
   skipped: SkippedField[]
   answerBankUpdates: Record<string, string>
+  aiPolicyDetected?: string
 }
 
 export abstract class BaseAdapter {
@@ -49,6 +71,11 @@ export abstract class BaseAdapter {
     filled: FilledField[],
     source: FilledField['source'] = 'answer_bank'
   ): Promise<string | null> {
+    const optionSelector =
+      '[role="option"], [role="listbox"] [role="option"], ' +
+      'ul[role="listbox"] li, [class*="option"]:visible, ' +
+      '[class*="suggestion"]:visible, [class*="autocomplete"] li:visible'
+
     for (const candidate of candidates) {
       try {
         await locator.click()
@@ -56,47 +83,62 @@ export abstract class BaseAdapter {
         await locator.fill(candidate)
         await page.waitForTimeout(900)
 
-        // Common dropdown option selectors
-        const options = page.locator(
-          '[role="option"], [role="listbox"] [role="option"], ' +
-          'ul[role="listbox"] li, [class*="option"]:visible, ' +
-          '[class*="suggestion"]:visible, [class*="autocomplete"] li:visible'
-        )
+        const options = page.locator(optionSelector)
         const count = await options.count()
         if (count === 0) continue // no dropdown for this candidate
 
-        const normQ = candidate.toLowerCase()
-
-        // Find best match: prefer options containing the query word
-        for (let i = 0; i < Math.min(count, 30); i++) {
-          const text = (await options.nth(i).textContent() ?? '').trim()
-          if (!text) continue
-          const normT = text.toLowerCase()
-          if (normT.includes(normQ) || normQ.includes(normT) ||
-              normT.includes('turkey') || normT.includes('türkiye') ||
-              normT.includes('istanbul')) {
-            await options.nth(i).click()
-            await page.waitForTimeout(300)
-            // Verify it stuck
-            const stuck = await locator.inputValue().catch(() => text)
-            const finalVal = stuck?.trim() || text
-            filled.push({ label, value: finalVal, source })
-            return finalVal
-          }
+        // Collect visible option texts (up to 50)
+        const texts: string[] = []
+        for (let i = 0; i < Math.min(count, 50); i++) {
+          texts.push((await options.nth(i).textContent() ?? '').trim())
         }
 
-        // No exact match — pick first option as best guess
-        const firstText = (await options.first().textContent() ?? '').trim()
-        await options.first().click()
-        await page.waitForTimeout(300)
-        const stuck = await locator.inputValue().catch(() => firstText)
-        const finalVal = stuck?.trim() || firstText
-        filled.push({ label, value: finalVal, source })
-        return finalVal
+        const matchIdx = matchComboboxOption(texts, [candidate])
+        if (matchIdx !== null) {
+          await options.nth(matchIdx).click()
+          await page.waitForTimeout(300)
+          const stuck = await locator.inputValue().catch(() => texts[matchIdx])
+          const finalVal = stuck?.trim() || texts[matchIdx]
+          filled.push({ label, value: finalVal, source })
+          return finalVal
+        }
+
+        // No confident match — close dropdown without selecting, try next candidate
+        await locator.press('Escape')
+        await page.waitForTimeout(200)
+        await locator.fill('')
       } catch {
         // try next candidate
       }
     }
-    return null // no dropdown appeared for any candidate
+    return null // no dropdown appeared or no confident match for any candidate
+  }
+
+  /**
+   * Open the combobox with an optional query, collect visible option texts, then close
+   * without selecting anything. Useful for presenting the option list to the user.
+   */
+  protected async getComboboxOptions(page: Page, locator: Locator, query = ''): Promise<string[]> {
+    try {
+      await locator.click()
+      if (query) await locator.fill(query)
+      await page.waitForTimeout(600)
+      const options = page.locator(
+        '[role="option"], [role="listbox"] [role="option"], ' +
+        'ul[role="listbox"] li, [class*="option"]:visible, ' +
+        '[class*="suggestion"]:visible, [class*="autocomplete"] li:visible'
+      )
+      const count = await options.count()
+      const texts: string[] = []
+      for (let i = 0; i < Math.min(count, 50); i++) {
+        const t = (await options.nth(i).textContent() ?? '').trim()
+        if (t) texts.push(t)
+      }
+      await locator.press('Escape')
+      await locator.fill('')
+      return texts
+    } catch {
+      return []
+    }
   }
 }

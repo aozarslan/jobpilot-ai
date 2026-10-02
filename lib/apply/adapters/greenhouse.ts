@@ -13,8 +13,8 @@ import {
   matchFieldToAnswerBank,
   findAnswerBankKey,
 } from '../filler'
-import { ask, askChoice, askGeneratedAnswer } from '../ask'
-import { generateCustomAnswer } from '../api-client'
+import { ask, askChoice, askGeneratedAnswer, askWithTurkish, askChoiceWithTurkish } from '../ask'
+import { generateCustomAnswer, translateQuestion, translateAnswer, translateOptions } from '../api-client'
 
 export class GreenhouseAdapter extends BaseAdapter {
   name = 'Greenhouse'
@@ -49,6 +49,19 @@ export class GreenhouseAdapter extends BaseAdapter {
       return { filled, asked, skipped, answerBankUpdates }
     }
 
+    // AI policy scan
+    const { scanForAIPolicy } = await import('../policy')
+    const policyScan = await scanForAIPolicy(page)
+    const aiPolicyMode = policyScan.found
+    if (aiPolicyMode) {
+      process.stdout.write('\n\x1b[41m\x1b[37m  ⛔ AI POLICY DETECTED \x1b[0m\n')
+      process.stdout.write('\x1b[31m  Policy text:\x1b[0m\n')
+      for (const line of policyScan.policyText.split('\n')) {
+        process.stdout.write(`\x1b[31m    ${line}\x1b[0m\n`)
+      }
+      process.stdout.write('\x1b[31m  MANUAL WRITING MODE: factual fields will be filled, open-ended answers left blank.\x1b[0m\n\n')
+    }
+
     // ── Fill known fields by ID ───────────────────────────────────────────────
 
     // First name
@@ -69,19 +82,43 @@ export class GreenhouseAdapter extends BaseAdapter {
         'Location', filled, 'profile'
       )
       if (!comboVal) {
-        // Combobox had no dropdown — try plain fill
-        const ok = await locEl.fill(profile.location).then(() => true).catch(() => false)
-        if (ok && profile.location) {
-          filled.push({ label: 'Location', value: profile.location, source: 'profile' })
-        } else {
-          process.stdout.write('\n  Required field: "Location"\n')
-          const userVal = await ask('  Your location (e.g. Istanbul, Türkiye):')
-          if (userVal) {
-            await locEl.fill(userVal).catch(() => {})
-            asked.push({ label: 'Location', value: userVal, source: 'user_input' })
-            answerBankUpdates['location_city'] = userVal
+        // No confident match — show option list and ask before falling back to plain fill
+        const comboOptions = await this.getComboboxOptions(page, locEl)
+        if (comboOptions.length > 0) {
+          process.stdout.write('\n  Location combobox — no match found\n')
+          const chosen = await askChoice('  Select an option (or press Enter to type freely):', comboOptions)
+          if (chosen) {
+            const sel = await this.fillCombobox(page, locEl, [chosen], 'Location', asked, 'user_input')
+            const val = sel ?? chosen
+            if (!sel) {
+              await locEl.fill(chosen).catch(() => {})
+              asked.push({ label: 'Location', value: chosen, source: 'user_input' })
+            }
+            answerBankUpdates['location_city'] = val
           } else {
-            skipped.push({ label: 'Location', reason: 'User skipped' })
+            // User pressed Enter with no selection — try plain fill as last resort
+            const ok = await locEl.fill(profile.location).then(() => true).catch(() => false)
+            if (ok && profile.location) {
+              filled.push({ label: 'Location', value: profile.location, source: 'profile' })
+            } else {
+              skipped.push({ label: 'Location', reason: 'User skipped' })
+            }
+          }
+        } else {
+          // No dropdown at all — plain fill
+          const ok = await locEl.fill(profile.location).then(() => true).catch(() => false)
+          if (ok && profile.location) {
+            filled.push({ label: 'Location', value: profile.location, source: 'profile' })
+          } else {
+            process.stdout.write('\n  Required field: "Location"\n')
+            const userVal = await ask('  Your location (e.g. Istanbul, Türkiye):')
+            if (userVal) {
+              await locEl.fill(userVal).catch(() => {})
+              asked.push({ label: 'Location', value: userVal, source: 'user_input' })
+              answerBankUpdates['location_city'] = userVal
+            } else {
+              skipped.push({ label: 'Location', reason: 'User skipped' })
+            }
           }
         }
       }
@@ -126,10 +163,10 @@ export class GreenhouseAdapter extends BaseAdapter {
 
     // ── Custom questions ──────────────────────────────────────────────────────
     await this.fillCustomQuestions(
-      page, job, profile, answerBank, answerBankUpdates, filled, asked, skipped
+      page, job, profile, answerBank, answerBankUpdates, filled, asked, skipped, aiPolicyMode
     )
 
-    return { filled, asked, skipped, answerBankUpdates }
+    return { filled, asked, skipped, answerBankUpdates, aiPolicyDetected: policyScan.found ? policyScan.policyText : undefined }
   }
 
   // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -285,7 +322,8 @@ export class GreenhouseAdapter extends BaseAdapter {
     answerBankUpdates: Record<string, string>,
     filled: FilledField[],
     asked: FilledField[],
-    skipped: SkippedField[]
+    skipped: SkippedField[],
+    aiPolicyMode: boolean
   ): Promise<void> {
     const handledSelectors = ['#first_name', '#last_name', '#email', '#phone', '#job_application_location', '#linkedin_profile']
     const inputs = await page.locator('input[type="text"], input[type="url"], input[type="number"], textarea').all()
@@ -315,44 +353,44 @@ export class GreenhouseAdapter extends BaseAdapter {
         } catch { /* ignore */ }
       }
 
-      // Answer bank match
       const abMatch = matchFieldToAnswerBank(labelText, answerBank)
+
+      // Textarea: always go through Turkish flow (pass existing answer bank value for confirmation)
+      if (isTextarea) {
+        if (aiPolicyMode) {
+          // AI policy: skip generation/translation, show label, leave field empty
+          const trQ = await translateQuestion(labelText).catch(() => labelText)
+          process.stdout.write(`\n  [${labelText}] — yazman gerekiyor (AI policy)\n`)
+          process.stdout.write(`  TR: ${trQ}\n`)
+          skipped.push({ label: labelText, reason: 'ai_policy_manual' })
+          continue
+        }
+
+        // Normal mode: ask with Turkish flow — existing answer bank entry shown for confirmation
+        const trQ = await translateQuestion(labelText).catch(() => labelText)
+        const translateFn = (tr: string) => translateAnswer(tr, labelText, job.title, job.company_name)
+        const generateFn = () => generateCustomAnswer(labelText, job.title, job.company_name)
+        const answer = await askWithTurkish(labelText, trQ, translateFn, generateFn, abMatch?.value)
+        if (answer !== null) {
+          try {
+            await input.fill(answer)
+            filled.push({ label: labelText, value: answer, source: 'user_input' })
+            const abKey = findAnswerBankKey(labelText) ?? this.slugify(labelText)
+            answerBankUpdates[abKey] = answer
+          } catch { /* ignore */ }
+        } else {
+          skipped.push({ label: labelText, reason: 'User skipped' })
+        }
+        continue
+      }
+
+      // Non-textarea: answer bank auto-fill
       if (abMatch) {
         try {
           await input.fill(abMatch.value)
           filled.push({ label: labelText, value: abMatch.value, source: 'answer_bank' })
           continue
         } catch { /* ignore */ }
-      }
-
-      // Textarea (any length) → generate → accept/edit/skip → or ask
-      if (isTextarea) {
-        const generated = await generateCustomAnswer(labelText, job.title, job.company_name)
-        if (generated) {
-          const answer = await askGeneratedAnswer(labelText, generated)
-          if (answer !== null) {
-            try {
-              await input.fill(answer)
-              filled.push({ label: labelText, value: answer, source: answer === generated ? 'generated' : 'user_input' })
-              continue
-            } catch { /* ignore */ }
-          }
-        } else {
-          // Generation failed — ask user
-          process.stdout.write(`\n  Open-ended question: "${labelText}"\n`)
-        }
-        const userVal = await ask('  Your answer (or press Enter to skip):')
-        if (userVal) {
-          try {
-            await input.fill(userVal)
-            asked.push({ label: labelText, value: userVal, source: 'user_input' })
-            const abKey = findAnswerBankKey(labelText) ?? this.slugify(labelText)
-            answerBankUpdates[abKey] = userVal
-          } catch { /* ignore */ }
-        } else {
-          skipped.push({ label: labelText, reason: 'User skipped' })
-        }
-        continue
       }
 
       // Short text input — ask if required, otherwise skip
@@ -396,26 +434,23 @@ export class GreenhouseAdapter extends BaseAdapter {
       }
 
       const options = await select.locator('option').allTextContents()
-      const filteredOptions = options.filter(o => o.trim() && o.trim() !== '--' && o.trim() !== 'Select...')
+      const filteredOptions = options.filter(o => o.trim() && !['--', 'select...', 'please select'].includes(o.trim().toLowerCase()))
       if (filteredOptions.length === 0) {
         skipped.push({ label: labelText, reason: 'No options available' })
         continue
       }
 
-      const required = await select.getAttribute('required')
-      if (required !== null || filteredOptions.length <= 10) {
-        process.stdout.write(`\n  Dropdown: "${labelText}"\n`)
-        const chosen = await askChoice('  Select an option:', filteredOptions)
-        if (chosen) {
-          try {
-            await select.selectOption({ label: chosen })
-            asked.push({ label: labelText, value: chosen, source: 'user_input' })
-            const abKey = findAnswerBankKey(labelText) ?? this.slugify(labelText)
-            answerBankUpdates[abKey] = chosen
-          } catch { /* ignore */ }
-        }
-      } else {
-        skipped.push({ label: labelText, reason: 'Unknown dropdown' })
+      // Always ask — never silently skip a dropdown with visible options
+      process.stdout.write(`\n  Dropdown: "${labelText}"\n`)
+      const { question: trQ2, options: trOpts2 } = await translateOptions(labelText, filteredOptions).catch(() => ({ question: labelText, options: filteredOptions }))
+      const chosen = await askChoiceWithTurkish(`  Select an option (or press Enter to skip):`, filteredOptions, trQ2, trOpts2)
+      if (chosen) {
+        try {
+          await select.selectOption({ label: chosen })
+          asked.push({ label: labelText, value: chosen, source: 'user_input' })
+          const abKey = findAnswerBankKey(labelText) ?? this.slugify(labelText)
+          answerBankUpdates[abKey] = chosen
+        } catch { /* ignore */ }
       }
     }
 
@@ -436,7 +471,8 @@ export class GreenhouseAdapter extends BaseAdapter {
       }
 
       process.stdout.write(`\n  Radio group: "${labelText}"\n`)
-      const chosen = await askChoice('  Select an option:', options)
+      const { question: trQ3, options: trOpts3 } = await translateOptions(labelText, options).catch(() => ({ question: labelText, options }))
+      const chosen = await askChoiceWithTurkish('  Select an option:', options, trQ3, trOpts3)
       if (chosen) {
         try {
           const radio = page.locator(`input[type="radio"][name="${name}"][value="${chosen}"]`)

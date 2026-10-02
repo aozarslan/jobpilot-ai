@@ -13,8 +13,8 @@ import {
   matchFieldToAnswerBank,
   findAnswerBankKey,
 } from '../filler'
-import { ask, askChoice, askGeneratedAnswer } from '../ask'
-import { generateCustomAnswer } from '../api-client'
+import { ask, askChoice, askGeneratedAnswer, askWithTurkish, askChoiceWithTurkish } from '../ask'
+import { generateCustomAnswer, translateQuestion, translateAnswer, translateOptions } from '../api-client'
 
 export class AshbyAdapter extends BaseAdapter {
   name = 'Ashby'
@@ -51,6 +51,19 @@ export class AshbyAdapter extends BaseAdapter {
 
     // Brief extra wait for React hydration
     await page.waitForTimeout(1500)
+
+    // AI policy scan
+    const { scanForAIPolicy } = await import('../policy')
+    const policyScan = await scanForAIPolicy(page)
+    const aiPolicyMode = policyScan.found
+    if (aiPolicyMode) {
+      process.stdout.write('\n\x1b[41m\x1b[37m  ⛔ AI POLICY DETECTED \x1b[0m\n')
+      process.stdout.write('\x1b[31m  Policy text:\x1b[0m\n')
+      for (const line of policyScan.policyText.split('\n')) {
+        process.stdout.write(`\x1b[31m    ${line}\x1b[0m\n`)
+      }
+      process.stdout.write('\x1b[31m  MANUAL WRITING MODE: factual fields will be filled, open-ended answers left blank.\x1b[0m\n\n')
+    }
 
     // ── Find all form fields ──────────────────────────────────────────────────
     const allInputs = await page.locator('input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="file"])').all()
@@ -91,21 +104,37 @@ export class AshbyAdapter extends BaseAdapter {
           continue
         }
 
-        // Combobox but no match found — ask user
-        process.stdout.write(`\n  Required combobox: "${labelText}"\n`)
-        const userVal = await ask('  Type a value to search, or press Enter to skip:')
-        if (userVal) {
-          const selected2 = await this.fillCombobox(page, input, [userVal], labelText, asked as FilledField[], 'user_input')
-          if (selected2) {
-            answerBankUpdates[findAnswerBankKey(labelText) ?? this.slugify(labelText)] = selected2
+        // Combobox but no confident match — show full option list and ask
+        const comboOptions = await this.getComboboxOptions(page, input)
+        if (comboOptions.length > 0) {
+          process.stdout.write(`\n  Combobox: "${labelText}" — no match found\n`)
+          const chosen = await askChoice('  Select an option (or press Enter to skip):', comboOptions)
+          if (chosen) {
+            const sel = await this.fillCombobox(page, input, [chosen], labelText, asked as FilledField[], 'user_input')
+            const val = sel ?? chosen
+            if (!sel) {
+              await input.fill(chosen).catch(() => {})
+              asked.push({ label: labelText, value: chosen, source: 'user_input' })
+            }
+            answerBankUpdates[findAnswerBankKey(labelText) ?? this.slugify(labelText)] = val
           } else {
-            // Plain fill as last resort
-            await input.fill(userVal).catch(() => {})
-            asked.push({ label: labelText, value: userVal, source: 'user_input' })
-            answerBankUpdates[findAnswerBankKey(labelText) ?? this.slugify(labelText)] = userVal
+            skipped.push({ label: labelText, reason: 'User skipped combobox' })
           }
         } else {
-          skipped.push({ label: labelText, reason: 'User skipped combobox' })
+          process.stdout.write(`\n  Required combobox: "${labelText}"\n`)
+          const userVal = await ask('  Type a value to search, or press Enter to skip:')
+          if (userVal) {
+            const selected2 = await this.fillCombobox(page, input, [userVal], labelText, asked as FilledField[], 'user_input')
+            if (selected2) {
+              answerBankUpdates[findAnswerBankKey(labelText) ?? this.slugify(labelText)] = selected2
+            } else {
+              await input.fill(userVal).catch(() => {})
+              asked.push({ label: labelText, value: userVal, source: 'user_input' })
+              answerBankUpdates[findAnswerBankKey(labelText) ?? this.slugify(labelText)] = userVal
+            }
+          } else {
+            skipped.push({ label: labelText, reason: 'User skipped combobox' })
+          }
         }
         continue
       }
@@ -165,37 +194,28 @@ export class AshbyAdapter extends BaseAdapter {
         } catch { /* ignore */ }
       }
 
-      // Answer bank
+      // Answer bank — don't auto-fill; pass to Turkish flow for confirmation
       const abMatch = matchFieldToAnswerBank(labelText, answerBank)
-      if (abMatch) {
-        try {
-          await ta.fill(abMatch.value)
-          filled.push({ label: labelText, value: abMatch.value, source: 'answer_bank' })
-          continue
-        } catch { /* ignore */ }
+
+      if (aiPolicyMode) {
+        // AI policy: skip generation/translation, show label, leave field empty
+        const trQ = await translateQuestion(labelText).catch(() => labelText)
+        process.stdout.write(`\n  [${labelText}] — yazman gerekiyor (AI policy)\n`)
+        process.stdout.write(`  TR: ${trQ}\n`)
+        skipped.push({ label: labelText, reason: 'ai_policy_manual' })
+        continue
       }
 
-      // Generate → accept/edit/skip → ask user
-      const generated = await generateCustomAnswer(labelText, job.title, job.company_name)
-      if (generated) {
-        const answer = await askGeneratedAnswer(labelText, generated)
-        if (answer !== null) {
-          try {
-            await ta.fill(answer)
-            filled.push({ label: labelText, value: answer, source: answer === generated ? 'generated' : 'user_input' })
-            continue
-          } catch { /* ignore */ }
-        }
-      } else {
-        process.stdout.write(`\n  Open-ended question: "${labelText}"\n`)
-      }
-
-      const userVal = await ask('  Your answer (or press Enter to skip):')
-      if (userVal) {
+      // Normal mode: ask with Turkish flow
+      const trQ = await translateQuestion(labelText).catch(() => labelText)
+      const translateFn = (tr: string) => translateAnswer(tr, labelText, job.title, job.company_name)
+      const generateFn = () => generateCustomAnswer(labelText, job.title, job.company_name)
+      const answer = await askWithTurkish(labelText, trQ, translateFn, generateFn, abMatch?.value)
+      if (answer !== null) {
         try {
-          await ta.fill(userVal)
-          asked.push({ label: labelText, value: userVal, source: 'user_input' })
-          answerBankUpdates[findAnswerBankKey(labelText) ?? this.slugify(labelText)] = userVal
+          await ta.fill(answer)
+          filled.push({ label: labelText, value: answer, source: 'user_input' })
+          answerBankUpdates[findAnswerBankKey(labelText) ?? this.slugify(labelText)] = answer
         } catch { /* ignore */ }
       } else {
         skipped.push({ label: labelText, reason: 'User skipped' })
@@ -252,7 +272,8 @@ export class AshbyAdapter extends BaseAdapter {
       const filteredOptions = options.filter(o => o.trim() && !['--', 'select...', 'please select'].includes(o.trim().toLowerCase()))
       if (filteredOptions.length > 0) {
         process.stdout.write(`\n  Dropdown: "${labelText}"\n`)
-        const chosen = await askChoice('  Select an option:', filteredOptions)
+        const { question: trQ2, options: trOpts2 } = await translateOptions(labelText, filteredOptions).catch(() => ({ question: labelText, options: filteredOptions }))
+        const chosen = await askChoiceWithTurkish('  Select an option:', filteredOptions, trQ2, trOpts2)
         if (chosen) {
           try {
             await select.selectOption({ label: chosen })
@@ -265,7 +286,7 @@ export class AshbyAdapter extends BaseAdapter {
       }
     }
 
-    return { filled, asked, skipped, answerBankUpdates }
+    return { filled, asked, skipped, answerBankUpdates, aiPolicyDetected: policyScan.found ? policyScan.policyText : undefined }
   }
 
   private async getLabelText(

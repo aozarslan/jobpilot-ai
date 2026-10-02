@@ -183,6 +183,12 @@ async function main(): Promise<void> {
 
         printFillSummary(fillResult)
 
+        // Show AI policy dashboard flag if detected
+        if (fillResult.aiPolicyDetected) {
+          process.stdout.write('\n\x1b[31m  ⛔ AI NOT ALLOWED — write open-ended answers yourself in the browser.\x1b[0m\n')
+          process.stdout.write('\x1b[31m  (Use the browser to type your answers — the assistant left those fields empty.)\x1b[0m\n')
+        }
+
         // Save any new answer bank entries
         if (Object.keys(fillResult.answerBankUpdates).length > 0) {
           try {
