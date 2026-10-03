@@ -45,6 +45,33 @@ const AGGREGATOR_HOSTS = [
   'himalayas.app',
 ]
 
+/**
+ * Returns true when the URL points to a *specific* job posting, not just the
+ * company's ATS board homepage.  Board-only URLs (e.g. apply.workable.com/fin,
+ * jobs.lever.co/company, boards.greenhouse.io/company) must not be stored as
+ * direct_apply_url — they open the full jobs list, not this particular job.
+ *
+ * Minimum path-segment thresholds per ATS:
+ *   workable:        /company/j/shortcode   → ≥3 segments
+ *   lever:           /company/uuid          → ≥2 segments
+ *   greenhouse:      /company/jobs/id       → ≥3 segments
+ *   ashby:           /company/jobid         → ≥2 segments
+ *   smartrecruiters: /company/jobid         → ≥2 segments
+ */
+export function isSpecificJobUrl(url: string, atsSource: string): boolean {
+  try {
+    const parts = new URL(url).pathname.split('/').filter(Boolean)
+    switch (atsSource) {
+      case 'workable':        return parts.length >= 3
+      case 'lever':           return parts.length >= 2
+      case 'greenhouse':      return parts.length >= 3
+      case 'ashby':           return parts.length >= 2
+      case 'smartrecruiters': return parts.length >= 2
+      default:                return true
+    }
+  } catch { return false }
+}
+
 /** Returns the ATS source name if this URL is a known ATS domain, else null. */
 export function detectAtsSource(url: string): string | null {
   try {
@@ -226,8 +253,13 @@ export async function resolveAggregatorApplyUrls(db: any): Promise<{
     }
 
     // ── (b) apply_url is a known ATS domain — verify board token belongs to company ──
+    // Also require a specific-job URL (enough path segments), not just the board homepage.
     const atsSource = job.apply_url ? detectAtsSource(job.apply_url) : null
-    if (atsSource && boardTokenMatchesCompany(job.apply_url!, job.company_name)) {
+    if (
+      atsSource &&
+      boardTokenMatchesCompany(job.apply_url!, job.company_name) &&
+      isSpecificJobUrl(job.apply_url!, atsSource)
+    ) {
       await db.update(jobs)
         .set({ direct_apply_url: job.apply_url, direct_apply_source: atsSource })
         .where(eq(jobs.id, job.id))

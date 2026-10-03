@@ -62,28 +62,46 @@ async function main() {
     console.log()
   }
 
-  // ── 2. Platform.sh / Upsun: force no_direct_apply (confirmed contamination) ──
-  const platformJobs = await db
-    .select({ id: jobs.id, company_name: jobs.company_name, title: jobs.title, status: jobs.status })
+  // ── 2. Known contaminated companies: force no_direct_apply ──────────────────
+  //
+  // Platform.sh / Upsun: board token 'platform-sh' (greenhouse) was linking to
+  //   the wrong company's ATS board.
+  //
+  // Fin: aggregator listings have apply_url = 'apply.workable.com/fin' (the board
+  //   homepage, NOT a specific job URL). Because token 'fin' matches company 'Fin',
+  //   the resolver's path-(b) accepted it as a valid direct URL and kept re-resolving
+  //   it even after manual clears. Fix: force no_direct_apply so these aggregator
+  //   duplicates never resurface. The real Fin job comes from the Workable ATS source.
+  //   The isSpecificJobUrl guard in resolve-apply.ts prevents board-only URLs going
+  //   forward, but existing jobs need to be corrected here.
+
+  const contaminated = await db
+    .select({ id: jobs.id, company_name: jobs.company_name, title: jobs.title, status: jobs.status, source: jobs.source })
     .from(jobs)
     .where(
       and(
         inArray(jobs.status, ['queued', 'new', 'scored']),
-        sql`lower(${jobs.company_name}) IN ('platform.sh', 'upsun')`
+        sql`lower(${jobs.company_name}) IN ('platform.sh', 'upsun', 'fin')`
       )
     )
 
-  if (platformJobs.length > 0) {
-    console.log(`Removing ${platformJobs.length} Platform.sh/Upsun job(s) from queue:`)
-    for (const j of platformJobs) {
-      console.log(`  → ${j.company_name} — ${j.title} (was: ${j.status})`)
+  // For Fin: only aggregator-sourced rows need purging; ATS-source rows are fine.
+  const toForce = contaminated.filter(j =>
+    ['platform.sh', 'upsun'].includes(j.company_name.toLowerCase()) ||
+    (j.company_name.toLowerCase() === 'fin' && ['wwr','remoteok','remotive','himalayas'].includes(j.source))
+  )
+
+  if (toForce.length > 0) {
+    console.log(`Forcing ${toForce.length} contaminated job(s) to no_direct_apply:`)
+    for (const j of toForce) {
+      console.log(`  → [${j.source}] ${j.company_name} — ${j.title} (was: ${j.status})`)
       await db.update(jobs)
         .set({ status: 'no_direct_apply', direct_apply_url: null, direct_apply_source: null })
         .where(eq(jobs.id, j.id))
     }
     console.log()
   } else {
-    console.log('No Platform.sh/Upsun queued jobs found.\n')
+    console.log('No contaminated queued jobs found.\n')
   }
 
   // ── 3. Re-run resolver ────────────────────────────────────────────────────────

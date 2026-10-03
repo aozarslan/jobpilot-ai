@@ -7,11 +7,20 @@ async function main() {
     console.error('DATABASE_URL not set')
     process.exit(1)
   }
-  // Never print the full URL
-  const urlPreview = process.env.DATABASE_URL.slice(0, 20) + '...'
-  console.log('DATABASE_URL starts with:', urlPreview)
 
-  const client = postgres(process.env.DATABASE_URL, { max: 1, ssl: 'require' })
+  // Transform Railway-internal host to public proxy (same as rerun-resolver.ts).
+  // Scripts run locally and cannot reach postgres.railway.internal; the public
+  // proxy at tokaido.proxy.rlwy.net:34299 requires SSL.
+  const rawUrl = process.env.DATABASE_URL
+  const dbUrl = rawUrl
+    .replace('postgres.railway.internal:5432', 'tokaido.proxy.rlwy.net:34299')
+    .replace('@postgres.railway.internal', '@tokaido.proxy.rlwy.net:34299')
+
+  const needsSsl  = !dbUrl.includes('railway.internal')
+  const urlKind   = dbUrl === rawUrl ? 'as-is' : 'internal→proxy'
+  console.log(`Connecting (${urlKind}, ssl=${needsSsl ? 'require' : 'off'})...`)
+
+  const client = postgres(dbUrl, { max: 1, ssl: needsSsl ? 'require' : false })
   const db = drizzle(client)
 
   try {
@@ -34,8 +43,9 @@ async function main() {
     console.log(`  applications: ${c.applications}`)
     console.log(`  queued:       ${c.queued}`)
   } catch (e: unknown) {
-    const msg = e instanceof Error ? e.message : String(e)
-    console.error('Query error:', msg)
+    const msg  = e instanceof Error ? e.message : String(e)
+    const code = (e as { code?: string }).code
+    console.error('Query error', code ? `[${code}]` : '', '-', msg)
     process.exit(1)
   }
   await client.end()

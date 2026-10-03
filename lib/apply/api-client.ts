@@ -165,3 +165,40 @@ export async function markJobIneligible(
     body: JSON.stringify({ jobId, evidence }),
   })
 }
+
+export interface CreateJobResult {
+  jobId: string
+  title: string
+  company_name: string
+  fit_score: number | null
+  eligible_from_turkey: string | null
+  seniority_match: string | null
+  reason: string | null
+  matching_skills: string[]
+  missing_skills: string[]
+  red_flags: string[]
+  ai_canary: boolean
+  canary_snippet: string | null
+  existing: boolean
+}
+
+export async function createJob(params: {
+  url: string
+  title: string
+  company_name: string
+  description?: string
+  location?: string
+}): Promise<CreateJobResult> {
+  const res = await apiFetch('/api/apply/create-job', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  })
+  const json = await res.json() as { ok: boolean } & CreateJobResult
+  return json
+}
+
+/** Fetch just the profile (ignores the jobs list). */
+export async function getProfile(): Promise<ProfileData> {
+  const { profile } = await getQueue()
+  return profile
+}
