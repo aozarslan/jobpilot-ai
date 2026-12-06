@@ -8,12 +8,12 @@
     "start": "next start",
     "lint": "eslint",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "tsx lib/db/migrate.ts",
-    "db:seed": "tsx lib/db/seed.ts",
+    "db:migrate": "tsx --env-file=.env.local lib/db/migrate.ts",
+    "db:seed": "tsx --env-file=.env.local lib/db/seed.ts",
     "db:studio": "drizzle-kit studio",
     "hash-password": "tsx scripts/hash-password.mts",
     "test": "vitest run",
-    "apply": "tsx scripts/apply.ts"
+    "apply": "tsx --env-file=.env.local scripts/apply.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.128.0",

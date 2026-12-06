@@ -123,6 +123,7 @@ Eligibility: Istanbul/Turkey onsite or hybrid → eligible; standalone "Remote" 
 
 ## Hard Rules
 - **Never read, cat or print `.env.local`** or Railway variable values
+- **Never inline secret values** (CRON_SECRET, API keys, tokens) in any shell command, curl call, or log output. Use `railway run -- <cmd>` to inject env from Railway, or scripts that load `.env.local` themselves (e.g. `tsx --env-file=.env.local scripts/foo.ts`). If verification requires a cron-secret header, write a one-off script instead of a bare curl command.
 - **SENDING_ENABLED stays false** until Ali says otherwise
 - Drafts/CVs use only facts from the designed CV — never invent experience, numbers, dates or employment-type labels
 - Batch Railway deploys/vars/cron config changes; ask before deleting services or data

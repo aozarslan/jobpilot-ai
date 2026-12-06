@@ -17,11 +17,21 @@ import * as schema from '../lib/db/schema'
 import { eq, inArray, and, isNotNull, sql } from 'drizzle-orm'
 import { resolveAggregatorApplyUrls, AGGREGATOR_SOURCES, boardTokenMatchesCompany } from '../lib/jobs/resolve-apply'
 
-const rawUrl = process.env.DATABASE_URL ?? ''
-const publicUrl = rawUrl
-  .replace('postgres.railway.internal:5432', 'tokaido.proxy.rlwy.net:34299')
-  .replace('@postgres.railway.internal', '@tokaido.proxy.rlwy.net:34299')
-const client = postgres(publicUrl, { max: 1, ssl: 'require' })
+const dbUrl = process.env.DATABASE_URL ?? ''
+if (!dbUrl) {
+  console.error('DATABASE_URL not set in .env.local')
+  process.exit(1)
+}
+if (dbUrl.includes('railway.internal')) {
+  console.error(
+    'DATABASE_URL points to a Railway-internal host (*.railway.internal).\n' +
+    'Local scripts cannot reach it.\n' +
+    'Fix: set DATABASE_URL=<value of DATABASE_PUBLIC_URL> in .env.local'
+  )
+  process.exit(1)
+}
+
+const client = postgres(dbUrl, { max: 1, ssl: 'require' })
 const db = drizzle(client, { schema })
 const { jobs } = schema
 

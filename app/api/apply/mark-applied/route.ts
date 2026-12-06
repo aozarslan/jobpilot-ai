@@ -1,24 +1,30 @@
 import { db } from '@/lib/db'
 import { applications, companies, jobs } from '@/lib/db/schema'
-import { eq } from 'drizzle-orm'
+import { eq, and, ilike } from 'drizzle-orm'
 import { NextRequest, NextResponse } from 'next/server'
 import { cronSecretValid } from '@/lib/auth/cron-secret'
 
 // POST /api/apply/mark-applied
 // Body: { jobId, formData, screenshotFilename? }
+//    OR { company_name, title, formData, screenshotFilename? }  (lookup by name when jobId unknown)
 export async function POST(req: NextRequest) {
   if (!cronSecretValid(req.headers.get('x-cron-secret'))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
   const body = await req.json() as {
-    jobId: string
-    formData: Record<string, string>
+    jobId?: string
+    company_name?: string
+    title?: string
+    formData?: Record<string, string>
     screenshotFilename?: string
   }
 
-  const { jobId, formData, screenshotFilename } = body
-  if (!jobId) return NextResponse.json({ error: 'jobId required' }, { status: 400 })
+  const { jobId, company_name, title: jobTitle, formData, screenshotFilename } = body
+
+  if (!jobId && !(company_name && jobTitle)) {
+    return NextResponse.json({ error: 'jobId or (company_name + title) required' }, { status: 400 })
+  }
 
   // Load job + company
   const jobRows = await db
@@ -29,7 +35,11 @@ export async function POST(req: NextRequest) {
     })
     .from(jobs)
     .leftJoin(companies, eq(jobs.company_id, companies.id))
-    .where(eq(jobs.id, jobId))
+    .where(
+      jobId
+        ? eq(jobs.id, jobId)
+        : and(ilike(jobs.company_name, `%${company_name}%`), ilike(jobs.title, `%${jobTitle}%`))
+    )
     .limit(1)
 
   if (!jobRows[0]) return NextResponse.json({ error: 'Job not found' }, { status: 404 })
@@ -47,7 +57,7 @@ export async function POST(req: NextRequest) {
   const existing = await db
     .select({ id: applications.id })
     .from(applications)
-    .where(eq(applications.job_id, jobId))
+    .where(eq(applications.job_id, job.id))
     .limit(1)
 
   let applicationId: string
@@ -59,7 +69,7 @@ export async function POST(req: NextRequest) {
       .set({
         status: 'applied_via_ats',
         sent_at: now,
-        ats_form_data: formData,
+        ats_form_data: formData ?? {},
         cv_variant: cvVariant,
         updated_at: now,
       })
@@ -70,10 +80,10 @@ export async function POST(req: NextRequest) {
     const inserted = await db
       .insert(applications)
       .values({
-        job_id: jobId,
+        job_id: job.id,
         status: 'applied_via_ats',
         sent_at: now,
-        ats_form_data: formData,
+        ats_form_data: formData ?? {},
         cv_variant: cvVariant,
         source: 'job',
         company_id: company_id ?? job.company_id,
@@ -85,7 +95,12 @@ export async function POST(req: NextRequest) {
   }
 
   // Update job status
-  await db.update(jobs).set({ status: 'applied' }).where(eq(jobs.id, jobId))
+  await db.update(jobs).set({ status: 'applied' }).where(eq(jobs.id, job.id))
 
-  return NextResponse.json({ ok: true, applicationId })
+  return NextResponse.json({
+    ok: true,
+    applicationId,
+    jobId: job.id,
+    found: `${job.company_name} — ${job.title}`,
+  })
 }

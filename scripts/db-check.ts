@@ -3,24 +3,28 @@ import postgres from 'postgres'
 import { sql } from 'drizzle-orm'
 
 async function main() {
-  if (!process.env.DATABASE_URL) {
-    console.error('DATABASE_URL not set')
+  const dbUrl = process.env.DATABASE_URL
+
+  if (!dbUrl) {
+    console.error('DATABASE_URL not set in .env.local')
     process.exit(1)
   }
 
-  // Transform Railway-internal host to public proxy (same as rerun-resolver.ts).
-  // Scripts run locally and cannot reach postgres.railway.internal; the public
-  // proxy at tokaido.proxy.rlwy.net:34299 requires SSL.
-  const rawUrl = process.env.DATABASE_URL
-  const dbUrl = rawUrl
-    .replace('postgres.railway.internal:5432', 'tokaido.proxy.rlwy.net:34299')
-    .replace('@postgres.railway.internal', '@tokaido.proxy.rlwy.net:34299')
+  // Scripts run locally and cannot reach Railway-internal hosts.
+  // Set DATABASE_URL to your DATABASE_PUBLIC_URL from the Railway dashboard
+  // (Variables → Postgres service → DATABASE_PUBLIC_URL).
+  if (dbUrl.includes('railway.internal')) {
+    console.error(
+      'DATABASE_URL points to a Railway-internal host (*.railway.internal).\n' +
+      'Local scripts cannot reach it.\n' +
+      'Fix: set DATABASE_URL=<value of DATABASE_PUBLIC_URL> in .env.local'
+    )
+    process.exit(1)
+  }
 
-  const needsSsl  = !dbUrl.includes('railway.internal')
-  const urlKind   = dbUrl === rawUrl ? 'as-is' : 'internal→proxy'
-  console.log(`Connecting (${urlKind}, ssl=${needsSsl ? 'require' : 'off'})...`)
-
-  const client = postgres(dbUrl, { max: 1, ssl: needsSsl ? 'require' : false })
+  // Public endpoint — SSL always required for Railway's public proxy.
+  console.log('Connecting (ssl=require)...')
+  const client = postgres(dbUrl, { max: 1, ssl: 'require' })
   const db = drizzle(client)
 
   try {
@@ -29,9 +33,9 @@ async function main() {
 
     const counts = await db.execute(sql`
       SELECT
-        (SELECT count(*) FROM jobs)        AS jobs,
-        (SELECT count(*) FROM job_scores)  AS scores,
-        (SELECT count(*) FROM companies)   AS companies,
+        (SELECT count(*) FROM jobs)         AS jobs,
+        (SELECT count(*) FROM job_scores)   AS scores,
+        (SELECT count(*) FROM companies)    AS companies,
         (SELECT count(*) FROM applications) AS applications,
         (SELECT count(*) FROM jobs WHERE status = 'queued') AS queued
     `)
